@@ -5,83 +5,20 @@
                         width = 480L, height = 320L) {
   p <- length(real_eigs)
   if (p < 1L) return(NULL)
-
-  has_sim <- !is.null(sim_eigs) && length(sim_eigs) == p
-  idx <- seq_len(p)
-  if (has_sim) {
-    s_lbl <- sim_label %||% "Simulated data"
-    df_lines <- data.frame(
-      idx    = c(idx, idx),
-      ev     = c(as.numeric(real_eigs), as.numeric(sim_eigs)),
-      series = c(rep("Data", p), rep(s_lbl, p)),
-      stringsAsFactors = FALSE
-    )
-    series_ord <- c("Data", s_lbl)
-  } else {
-    df_lines <- data.frame(
-      idx    = idx,
-      ev     = as.numeric(real_eigs),
-      series = rep("Data", p),
-      stringsAsFactors = FALSE
-    )
-    series_ord <- "Data"
-  }
-
-  x_axis <- jaspGraphsNg::vl_axis(title = x_label, values = idx, format = "d", grid = FALSE)
-  x_scale <- jaspGraphsNg::vl_scale(domain = c(0.6, p + 0.4), nice = FALSE, zero = FALSE)
-  y_axis <- jaspGraphsNg::vl_axis(title = "Eigenvalue")
-  y_scale <- jaspGraphsNg::vl_scale(zero = FALSE)
-
-  x_enc <- jaspGraphsNg::vl_q("idx", title = x_label, axis = x_axis, scale = x_scale)
-  y_enc <- jaspGraphsNg::vl_q("ev", title = "Eigenvalue", axis = y_axis, scale = y_scale)
-
-  layers <- list()
-
-  if (is.finite(threshold)) {
-    df_thr <- data.frame(y = as.numeric(threshold))
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_thr) |>
-      jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.4, opacity = 0.7) |>
-      jaspGraphsNg::vl_encode(
-        y = jaspGraphsNg::vl_q("y", title = "Eigenvalue", axis = y_axis, scale = y_scale)
-      )
-  }
-
-  tt <- list(
-    jaspGraphsNg::vl_tooltip("idx:Q", format = "d", title = x_label),
-    jaspGraphsNg::vl_tooltip("ev:Q", format = ".3f", title = "Eigenvalue")
+  sim <- if (!is.null(sim_eigs) && length(sim_eigs) == p) as.numeric(sim_eigs) else NULL
+  s_lbl <- sim_label %||% "Simulated data (95th percentile)"
+  thr <- if (!is.null(threshold) && is.finite(threshold)) as.numeric(threshold) else NULL
+  jaspGraphsNg::jg_scree_plot(
+    eigenvalues           = as.numeric(real_eigs),
+    simulated_eigenvalues = sim,
+    kaiser_threshold      = thr,
+    component_label       = x_label,
+    y_label               = "Eigenvalue",
+    data_label            = "Data",
+    sim_label             = s_lbl,
+    width                 = as.integer(width),
+    height                = as.integer(height)
   )
-  if (has_sim) {
-    tt <- c(list(jaspGraphsNg::vl_tooltip("series:N", title = "Source")), tt)
-    leg <- jaspGraphsNg::vl_legend(title = "Source")
-    col_enc <- jaspGraphsNg::vl_n("series", title = "Source", sort = series_ord, legend = leg)
-    shp_enc <- jaspGraphsNg::vl_n("series", title = "Source", sort = series_ord, legend = leg)
-
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_lines) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc)
-
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_lines) |>
-      jaspGraphsNg::vl_mark_point(filled = TRUE, size = 65) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, shape = shp_enc, tooltip = tt)
-
-    return(
-      jaspGraphsNg::vl_layer(layers) |>
-        jaspGraphsNg::vl_resolve_scale(color = "shared", shape = "shared") |>
-        jaspGraphsNg::vl_resolve_legend(color = "shared", shape = "shared") |>
-        jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
-    )
-  }
-
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_lines) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0) |>
-    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc)
-
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_lines) |>
-    jaspGraphsNg::vl_mark_point(filled = TRUE, size = 65) |>
-    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, tooltip = tt)
-
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
 .trunc_lbl <- function(s, max_ch = 16L) {
@@ -496,59 +433,21 @@
 .plot_misfit_heatmap <- function(res_cor, labels, width = 460L, height = 420L) {
   n <- length(labels)
   if (n < 2L) return(NULL)
-  rows_list <- list()
-  for (i in seq_len(n)) {
-    for (j in seq_len(i)) {
-      v <- abs(as.numeric(res_cor[i, j]))
-      if (!is.finite(v)) next
-      rows_list[[length(rows_list) + 1L]] <- list(
-        var_x = labels[j],
-        var_y = labels[i],
-        val   = round(v, 6L),
-        lbl   = sub("^0\\.", ".", sprintf("%.2f", v))
-      )
-    }
-  }
-  if (length(rows_list) == 0L) return(NULL)
-  df_hm <- do.call(rbind, lapply(rows_list, as.data.frame, stringsAsFactors = FALSE))
-  max_v <- max(max(df_hm$val, na.rm = TRUE), 0.1)
-  df_hm$txt_col <- ifelse(df_hm$val > 0.55 * max_v, "#ffffff", "#0f172a")
-
-  ax_x <- jaspGraphsNg::vl_axis(title = NULL, labelAngle = -45)
-  ax_y <- jaspGraphsNg::vl_axis(title = NULL)
-  sc_x <- jaspGraphsNg::vl_scale(domain = as.list(labels))
-  sc_y <- jaspGraphsNg::vl_scale(domain = as.list(labels))
-
-  l_rect <- jaspGraphsNg::vl_chart(df_hm) |>
-    jaspGraphsNg::vl_mark_rect() |>
-    jaspGraphsNg::vl_encode(
-      x = jaspGraphsNg::vl_n("var_x", title = NULL, axis = ax_x, scale = sc_x),
-      y = jaspGraphsNg::vl_n("var_y", title = NULL, axis = ax_y, scale = sc_y),
-      color = jaspGraphsNg::vl_q(
-        "val",
-        title = "|Residual r|",
-        scale = jaspGraphsNg::vl_scale(scheme = "blues", domain = c(0, max_v)),
-        legend = jaspGraphsNg::vl_legend(title = "|Residual r|")
-      ),
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("var_y:N", title = "Row"),
-        jaspGraphsNg::vl_tooltip("var_x:N", title = "Column"),
-        jaspGraphsNg::vl_tooltip("val:Q", format = ".3f", title = "|Residual r|")
-      )
-    )
-
-  l_text <- jaspGraphsNg::vl_chart(df_hm) |>
-    jaspGraphsNg::vl_mark_text(fontSize = 10) |>
-    jaspGraphsNg::vl_encode(
-      x     = jaspGraphsNg::vl_n("var_x", title = NULL, axis = ax_x, scale = sc_x),
-      y     = jaspGraphsNg::vl_n("var_y", title = NULL, axis = ax_y, scale = sc_y),
-      text  = jaspGraphsNg::vl_text("lbl"),
-      color = jaspGraphsNg::vl_n("txt_col", scale = NULL, legend = NULL)
-    )
-
-  jaspGraphsNg::vl_layer(l_rect, l_text) |>
-    jaspGraphsNg::vl_resolve_scale(color = "independent") |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height), view = list(stroke = NULL))
+  mat <- abs(as.matrix(res_cor))
+  if (!identical(dim(mat), c(n, n))) return(NULL)
+  mat[upper.tri(mat, diag = FALSE)] <- NA_real_
+  jaspGraphsNg::jg_heatmap(
+    row_labels   = labels,
+    col_labels   = labels,
+    values       = mat,
+    value_label  = "|Residual r|",
+    annotate     = TRUE,
+    value_format = ".2f",
+    color_scheme = "blues",
+    domain_mid   = NULL,
+    width        = as.integer(width),
+    height       = as.integer(height)
+  )
 }
 
 .plot_lca_item_probs <- function(prob_df, indicator_labels, class_levels,
@@ -557,15 +456,15 @@
   if (nrow(prob_df) == 0L) return(NULL)
   cat_keys <- unique(prob_df$category_key)
   leg <- if (isTRUE(show_legend)) jaspGraphsNg::vl_legend(title = "Response Category") else NULL
-  ax_x <- jaspGraphsNg::vl_axis(title = "", labelAngle = if (isTRUE(rotate_labels)) -45 else 0)
+  ax_x <- jaspGraphsNg::vl_axis(title = NULL, labelAngle = if (isTRUE(rotate_labels)) -45 else 0)
 
   base <- jaspGraphsNg::vl_chart(prob_df) |>
     jaspGraphsNg::vl_mark_bar(opacity = 0.88) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_n("indicator", title = "", sort = as.list(indicator_labels), axis = ax_x),
+      x       = jaspGraphsNg::vl_n("indicator", title = NULL, sort = as.list(indicator_labels), axis = ax_x),
       xOffset = jaspGraphsNg::vl_n("category_key", sort = as.list(cat_keys)),
       y       = jaspGraphsNg::vl_q("probability", title = "Probability", scale = jaspGraphsNg::vl_scale(domain = c(0, 1))),
-      color   = jaspGraphsNg::vl_n("category_key", title = "Category", sort = as.list(cat_keys), legend = leg),
+      color   = jaspGraphsNg::vl_n("category_key", title = "Response Category", sort = as.list(cat_keys), legend = leg),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("class:N", title = "Class"),
         jaspGraphsNg::vl_tooltip("indicator:N", title = "Indicator"),
