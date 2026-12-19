@@ -216,7 +216,7 @@
   )
 }
 
-.step_poly_cor <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe, var_types, disp_names) {
+.step_poly_cor <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe, var_types) {
   safe_cols <- names(df_safe)
   scales   <- safe_cols[var_types == "scale"]
   ordinals <- safe_cols[var_types == "ordinal"]
@@ -234,26 +234,42 @@
   if (inherits(res, "error")) {
     msg <- conditionMessage(res)
     ord_idx <- which(var_types %in% c("ordinal", "nominal"))
+    rest <- integer(0)
     if (length(ord_idx) > 0L) {
       n_lvls <- vapply(ord_idx, function(i) length(unique(stats::na.omit(df_safe[[i]]))), integer(1L))
       max_l <- max(n_lvls)
       rest <- ord_idx[n_lvls < max_l]
-      if (length(rest) > 0L) {
-        jaspNg::jasp_validation_error(sprintf(
-          "Unfortunately, the estimation of the polychoric/tetrachoric correlation matrix failed. This might be due to variable(s) %s not having the full range of response categories. (%s)",
-          paste(disp_names[rest], collapse = ", "), msg
-        ))
-      }
     }
-    jaspNg::jasp_validation_error(sprintf(
-      "Unfortunately, the estimation of the polychoric/tetrachoric correlation matrix failed. This is likely due to a small sample size. (%s)",
-      msg
-    ))
+    return(list(ok = FALSE, rest = rest, msg = msg))
   }
   rho <- res$rho
   rownames(rho) <- safe_cols
   colnames(rho) <- safe_cols
-  rho
+  list(ok = TRUE, rho = rho)
+}
+
+.get_poly_cor <- function(df_safe, var_types, disp_names) {
+  res <- .step_poly_cor(df_safe, var_types)
+  if (!isTRUE(res$ok)) {
+    if (length(res$rest) > 0L) {
+      jaspNg::jasp_validation_error(sprintf(
+        "Unfortunately, the estimation of the polychoric/tetrachoric correlation matrix failed. This might be due to variable(s) %s not having the full range of response categories. (%s)",
+        paste(disp_names[res$rest], collapse = ", "), res$msg
+      ))
+    }
+    jaspNg::jasp_validation_error(sprintf(
+      "Unfortunately, the estimation of the polychoric/tetrachoric correlation matrix failed. This is likely due to a small sample size. (%s)",
+      res$msg
+    ))
+  }
+  res$rho
+}
+
+.step_factor_scores <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe, fit) {
+  tryCatch(
+    psych::factor.scores(df_safe, fit, method = "Thurstone")$scores,
+    error = function(e) NULL
+  )
 }
 
 .step_kmo <- jaspNg::jasp_step(cache = "auto") %jasp% function(mat_or_df, is_cor = FALSE) {
@@ -276,8 +292,8 @@
   suppressWarnings(psych::mardia(df_safe, plot = FALSE))
 }
 
-.step_parallel_analysis <- jaspNg::jasp_step(cache = "auto") %jasp% function(
-    mat_or_df, fa_method = "pc", n_iter = 20L, n_obs = NULL, set_seed = FALSE, seed = 1L) {
+.parallel_analysis_impl <- function(
+    mat_or_df, fa_method = "pc", n_iter = 20L, n_obs = NULL, seed = NULL) {
   old_mc <- options(mc.cores = 1L)
   on.exit(options(old_mc), add = TRUE)
 
@@ -293,7 +309,7 @@
     }
   }
 
-  pa <- if (isTRUE(set_seed)) {
+  pa <- if (!is.null(seed)) {
     jaspNg::jasp_with_seed(as.integer(seed), run_pa())
   } else {
     run_pa()
@@ -316,6 +332,31 @@
     ),
     sim_mean = sim_mean
   )
+}
+
+.step_parallel_analysis <- jaspNg::jasp_step(cache = "always") %jasp% function(
+    mat_or_df, fa_method = "pc", n_iter = 20L, n_obs = NULL, seed = 1L) {
+  .parallel_analysis_impl(mat_or_df, fa_method = fa_method, n_iter = n_iter, n_obs = n_obs, seed = seed)
+}
+
+.run_parallel_analysis <- function(mat_or_df, fa_method, n_iter, n_obs, set_seed, seed) {
+  if (isTRUE(set_seed)) {
+    .step_parallel_analysis(
+      mat_or_df = mat_or_df,
+      fa_method = fa_method,
+      n_iter    = as.integer(n_iter),
+      n_obs     = n_obs,
+      seed      = as.integer(seed)
+    )
+  } else {
+    .parallel_analysis_impl(
+      mat_or_df = mat_or_df,
+      fa_method = fa_method,
+      n_iter    = as.integer(n_iter),
+      n_obs     = n_obs,
+      seed      = NULL
+    )
+  }
 }
 
 .pa_suggested_count <- function(real_eig, sim_thr) {

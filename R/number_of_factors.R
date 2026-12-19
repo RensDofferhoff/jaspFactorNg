@@ -79,7 +79,7 @@ numberOfFactors <- jaspNg::jasp_analysis(
     any(prep$var_types %in% c("ordinal", "nominal"))
 
   cor_mat <- if (use_poly) {
-    .step_poly_cor(prep$df_safe, prep$var_types, prep$amap$display)
+    .get_poly_cor(prep$df_safe, prep$var_types, prep$amap$display)
   } else if (identical(opts$data_type, "varianceCovariance")) {
     stats::cov2cor(prep$cov_mat)
   } else {
@@ -90,7 +90,7 @@ numberOfFactors <- jaspNg::jasp_analysis(
   pa_input <- if (use_poly || identical(opts$data_type, "varianceCovariance")) cor_mat else prep$df_safe
   pa_nobs  <- if (use_poly || identical(opts$data_type, "varianceCovariance")) prep$n_obs else NULL
 
-  pa_res <- .step_parallel_analysis(
+  pa_res <- .run_parallel_analysis(
     mat_or_df = pa_input,
     fa_method = fa_method,
     n_iter    = opts$parallel_analysis_iterations,

@@ -210,19 +210,13 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
 .step_cfa_fit <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     mod_safe, df_safe, samp_cov, sample_size, data_type,
     grp_col, inv_testing, mean_structure, mean_fixed, model_id,
-    factors_uncorr, mimic, estimator, se_type, bootstrap_samples,
-    standardized, na_action, set_seed, seed) {
+    factors_uncorr, mimic, estimator, se_type, na_action) {
 
   has_grp <- !is.null(grp_col) && nzchar(grp_col)
   geq <- if (has_grp) .cfa_invariance_vec(inv_testing) else ""
 
   eff_est <- if (identical(tolower(estimator), "default")) "default" else toupper(estimator)
-  if (identical(data_type, "varianceCovariance") && se_type %in% c("robust", "bootstrap")) {
-    jaspNg::jasp_validation_error("Robust and bootstrap standard errors are not available for variance-covariance matrix input.")
-  }
-
-  is_boot <- identical(se_type, "bootstrap")
-  eff_se <- if (is_boot) "standard" else if (identical(se_type, "robust")) "robust.sem" else se_type
+  eff_se <- if (identical(se_type, "robust")) "robust.sem" else se_type
 
   if (identical(data_type, "raw")) {
     has_na <- anyNA(df_safe)
@@ -323,27 +317,31 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
     jaspNg::jasp_validation_error("The model could not be estimated: no degrees of freedom left.")
   }
 
-  if (is_boot) {
-    iseed <- if (isTRUE(set_seed)) as.integer(seed) else NULL
-    use_std <- !identical(standardized, "none")
-    std_type <- switch(standardized,
-      all                   = "std.all",
-      latentVariables       = "std.lv",
-      noExogenousCovariates = "std.nox",
-      "std.all"
-    )
-    boot_fun <- if (!use_std) {
-      function(lav_obj) {
-        jaspNg::jasp_check_cancelled()
-        lavaan::coef(lav_obj)
-      }
-    } else {
-      function(lav_obj) {
-        jaspNg::jasp_check_cancelled()
-        suppressWarnings(lavaan::standardizedSolution(lav_obj, type = std_type))$est.std
-      }
+  fit
+}
+
+.cfa_bootstrap_impl <- function(fit, bootstrap_samples, standardized, seed = NULL) {
+  iseed <- if (!is.null(seed)) as.integer(seed) else NULL
+  use_std <- !identical(standardized, "none")
+  std_type <- switch(standardized,
+    all                   = "std.all",
+    latentVariables       = "std.lv",
+    noExogenousCovariates = "std.nox",
+    "std.all"
+  )
+  boot_fun <- if (!use_std) {
+    function(lav_obj) {
+      jaspNg::jasp_check_cancelled()
+      lavaan::coef(lav_obj)
     }
-    boot_res <- tryCatch(
+  } else {
+    function(lav_obj) {
+      jaspNg::jasp_check_cancelled()
+      suppressWarnings(lavaan::standardizedSolution(lav_obj, type = std_type))$est.std
+    }
+  }
+  run_boot <- function() {
+    tryCatch(
       suppressWarnings(lavaan::bootstrapLavaan(
         object = fit,
         R      = as.integer(bootstrap_samples),
@@ -353,32 +351,79 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
       )),
       error = function(e) e
     )
-    if (inherits(boot_res, "error")) {
-      jaspNg::jasp_validation_error(sprintf("Bootstrap estimation failed: %s", conditionMessage(boot_res)))
-    }
-    err_id <- attr(boot_res, "error.idx")
-    if (length(err_id) > 0L) {
-      boot_res <- boot_res[-err_id, , drop = FALSE]
-    }
-    fit@boot <- list(coef = boot_res)
-    fit@Options$se <- "bootstrap"
-    free_pars <- which(fit@ParTable$free != 0L)
-    if (!use_std) {
-      fit@ParTable$se[free_pars] <- apply(boot_res, 2L, stats::sd)
-    } else {
-      p_boot <- ncol(boot_res)
-      fit@ParTable$se[seq_len(p_boot)] <- apply(boot_res, 2L, stats::sd)
-      fit@boot$coef <- boot_res[, free_pars, drop = FALSE]
-      std_sol <- suppressWarnings(lavaan::standardizedSolution(fit, type = std_type))
-      fit@ParTable$est[seq_len(p_boot)] <- std_sol$est.std
-    }
   }
-
+  boot_res <- if (!is.null(iseed)) jaspNg::jasp_with_seed(iseed, run_boot()) else run_boot()
+  if (inherits(boot_res, "error")) {
+    jaspNg::jasp_validation_error(sprintf("Bootstrap estimation failed: %s", conditionMessage(boot_res)))
+  }
+  err_id <- attr(boot_res, "error.idx")
+  if (length(err_id) > 0L) {
+    boot_res <- boot_res[-err_id, , drop = FALSE]
+  }
+  fit@boot <- list(coef = boot_res)
+  fit@Options$se <- "bootstrap"
+  free_pars <- which(fit@ParTable$free != 0L)
+  if (!use_std) {
+    fit@ParTable$se[free_pars] <- apply(boot_res, 2L, stats::sd)
+  } else {
+    p_boot <- ncol(boot_res)
+    fit@ParTable$se[seq_len(p_boot)] <- apply(boot_res, 2L, stats::sd)
+    fit@boot$coef <- boot_res[, free_pars, drop = FALSE]
+    std_sol <- suppressWarnings(lavaan::standardizedSolution(fit, type = std_type))
+    fit@ParTable$est[seq_len(p_boot)] <- std_sol$est.std
+  }
   fit
+}
+
+.step_cfa_bootstrap <- jaspNg::jasp_step(cache = "always") %jasp% function(
+    lav, bootstrap_samples, standardized, seed = 1L) {
+  .cfa_bootstrap_impl(lav, bootstrap_samples = bootstrap_samples, standardized = standardized, seed = seed)
 }
 
 .step_cfa_modindices <- jaspNg::jasp_step(cache = "auto") %jasp% function(lav) {
   tryCatch(suppressWarnings(lavaan::modindices(lav)), error = function(e) e)
+}
+
+.step_cfa_ave <- jaspNg::jasp_step(cache = "auto") %jasp% function(lav) {
+  tryCatch(suppressWarnings(semTools::AVE(lav)), error = function(e) e)
+}
+
+.step_cfa_htmt <- jaspNg::jasp_step(cache = "auto") %jasp% function(
+    lav, htmt_mod, group_name = NULL, samp_cov = NULL) {
+  ord_vars <- lavaan::lavNames(lav, "ov.ord")
+  miss_mode <- lav@Options[["missing"]]
+  if (!is.null(group_name)) {
+    dl <- lavaan::lavInspect(lav, "data")
+    ov_list <- lav@Data@ov.names
+    gi <- match(group_name, names(dl))
+    dg <- as.data.frame(dl[[group_name]])
+    colnames(dg) <- ov_list[[gi]]
+    return(tryCatch(
+      suppressWarnings(semTools::htmt(model = htmt_mod, data = dg, missing = miss_mode, ordered = ord_vars)),
+      error = function(e) NULL
+    ))
+  }
+  if (is.null(samp_cov)) {
+    d_ht <- as.data.frame(lavaan::lavInspect(lav, "data"))
+    colnames(d_ht) <- lav@Data@ov.names[[1L]]
+    sc_ht <- NULL
+  } else {
+    d_ht <- NULL
+    sc_ht <- samp_cov
+    colnames(sc_ht) <- rownames(sc_ht) <- lav@Data@ov.names[[1L]]
+  }
+  tryCatch(
+    suppressWarnings(semTools::htmt(model = htmt_mod, data = d_ht, sample.cov = sc_ht, missing = miss_mode, ordered = ord_vars)),
+    error = function(e) NULL
+  )
+}
+
+.step_cfa_reliability <- jaspNg::jasp_step(cache = "auto") %jasp% function(lav, latents_safe) {
+  tryCatch(.cfa_reliability_coeffs(lav, latents_safe), error = function(e) e)
+}
+
+.step_cfa_predict <- jaspNg::jasp_step(cache = "auto") %jasp% function(lav) {
+  tryCatch(lavaan::lavPredict(lav), error = function(e) NULL)
 }
 
 .cfa_reliability_coeffs <- function(fit, latents_safe) {
@@ -566,27 +611,45 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
     n_groups     = n_groups
   )
 
+  if (identical(opts$data_type, "varianceCovariance") && opts$se_type %in% c("robust", "bootstrap")) {
+    jaspNg::jasp_validation_error("Robust and bootstrap standard errors are not available for variance-covariance matrix input.")
+  }
+
   lav <- .step_cfa_fit(
-    mod_safe          = syn$model,
-    df_safe           = df_safe,
-    samp_cov          = samp_cov,
-    sample_size       = opts$sample_size,
-    data_type         = opts$data_type,
-    grp_col           = grp_safe,
-    inv_testing       = opts$invariance_testing,
-    mean_structure    = opts$mean_structure,
-    mean_fixed        = opts$mean_structure_intercept_fixed_to_zero,
-    model_id          = opts$model_identification,
-    factors_uncorr    = opts$factors_uncorrelated,
-    mimic             = opts$package_mimiced,
-    estimator         = opts$estimator,
-    se_type           = opts$se_type,
-    bootstrap_samples = opts$bootstrap_samples,
-    standardized      = if (identical(opts$se_type, "bootstrap")) opts$standardized else "none",
-    na_action         = opts$na_action,
-    set_seed          = opts$set_seed,
-    seed              = opts$seed
+    mod_safe       = syn$model,
+    df_safe        = df_safe,
+    samp_cov       = samp_cov,
+    sample_size    = opts$sample_size,
+    data_type      = opts$data_type,
+    grp_col        = grp_safe,
+    inv_testing    = opts$invariance_testing,
+    mean_structure = opts$mean_structure,
+    mean_fixed     = opts$mean_structure_intercept_fixed_to_zero,
+    model_id       = opts$model_identification,
+    factors_uncorr = opts$factors_uncorrelated,
+    mimic          = opts$package_mimiced,
+    estimator      = opts$estimator,
+    se_type        = if (identical(opts$se_type, "bootstrap")) "standard" else opts$se_type,
+    na_action      = opts$na_action
   )
+
+  if (identical(opts$se_type, "bootstrap")) {
+    lav <- if (isTRUE(opts$set_seed)) {
+      .step_cfa_bootstrap(
+        lav               = lav,
+        bootstrap_samples = as.integer(opts$bootstrap_samples),
+        standardized      = opts$standardized,
+        seed              = as.integer(opts$seed)
+      )
+    } else {
+      .cfa_bootstrap_impl(
+        fit               = lav,
+        bootstrap_samples = as.integer(opts$bootstrap_samples),
+        standardized      = opts$standardized,
+        seed              = NULL
+      )
+    }
+  }
 
   fit_opts <- lavaan::lavInspect(lav, "options")
   fm <- lavaan::fitmeasures(lav)
@@ -741,7 +804,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         kmo_cols <- c(list(jaspNg::jasp_col("indicator", "Indicator", "string")),
                       lapply(seq_along(grp_labs), function(gi) jaspNg::jasp_col(paste0("g", gi), grp_labs[gi], "number", overtitle = "MSA")))
         kmo_mats <- lapply(grp_labs, function(gl) {
-          kr <- psych::KMO(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov))
+          kr <- .step_kmo(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), is_cor = TRUE)
           c(as.numeric(kr$MSAi), as.numeric(kr$MSA))
         })
         kmo_rows <- lapply(seq_along(ind_disp), function(ri) {
@@ -757,7 +820,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         b_row <- list()
         for (gi in seq_along(grp_labs)) {
           gl <- grp_labs[gi]
-          br <- psych::cortest.bartlett(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), n = ns[gi])
+          br <- .step_bartlett(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), n_obs = ns[gi])
           b_cols <- c(b_cols, list(
             jaspNg::jasp_col(paste0("chisq_", gi), "\u03a7\u00b2", "number", overtitle = gl),
             jaspNg::jasp_col(paste0("df_", gi), "df", "int", overtitle = gl),
@@ -831,11 +894,13 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
     lav, remove.eq = FALSE, remove.system.eq = TRUE, remove.ineq = FALSE,
     remove.def = FALSE, add.attributes = TRUE, boot.ci.type = "perc", level = ci_lvl
   )))
+  std_sol_all <- NULL
   if (want_std && !identical(opts$se_type, "bootstrap")) {
     pe_df <- suppressWarnings(as.data.frame(lavaan::standardizedSolution(
       lav, level = ci_lvl, type = std_type, remove.eq = FALSE, remove.ineq = FALSE, remove.def = FALSE
     )))
     pe_df$est <- as.numeric(pe_df$est.std)
+    if (identical(std_type, "std.all")) std_sol_all <- pe_df
   } else {
     pe_df <- pe_unstd
   }
@@ -994,7 +1059,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
 
   # 6. AVE / HTMT / Reliability
   if (isTRUE(opts$average_variance_extracted)) {
-    ave_res <- tryCatch(suppressWarnings(semTools::AVE(lav)), error = function(e) e)
+    ave_res <- .step_cfa_ave(lav)
     if (!inherits(ave_res, "error")) {
       if (has_grp) {
         ave_mat <- ave_res[, -1L, drop = FALSE]
@@ -1017,20 +1082,13 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
 
   if (isTRUE(opts$heterotrait_monotrait_ratio) && length(factors) >= 2L) {
     htmt_mod <- if (length(so_safe) > 0L) syn$simple_model else syn$model
-    ord_vars <- lavaan::lavNames(lav, "ov.ord")
-    miss_mode <- lav@Options[["missing"]]
     if (has_grp) {
-      dl <- lavaan::lavInspect(lav, "data")
-      ov_list <- lav@Data@ov.names
       ht_cols <- c(list(jaspNg::jasp_col("group", "Group", "string", combine_above = TRUE),
                         jaspNg::jasp_col("factor", "", "string")),
                    lapply(seq_along(fac_titles), function(fi) jaspNg::jasp_col(paste0("f", fi), fac_titles[fi], "number")))
       ht_rows <- list()
       for (gi in seq_along(grp_labs)) {
-        dg <- as.data.frame(dl[[grp_labs[gi]]])
-        colnames(dg) <- ov_list[[gi]]
-        hr <- tryCatch(suppressWarnings(semTools::htmt(model = htmt_mod, data = dg, missing = miss_mode, ordered = ord_vars)),
-                       error = function(e) NULL)
+        hr <- .step_cfa_htmt(lav = lav, htmt_mod = htmt_mod, group_name = grp_labs[gi], samp_cov = NULL)
         if (is.null(hr)) next
         hr[upper.tri(hr)] <- NA_real_
         for (ri in seq_along(fac_titles)) {
@@ -1044,17 +1102,8 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       }
       if (length(ht_rows) > 0L) report$table(id = "htmt", title = "Heterotrait-monotrait ratio", columns = ht_cols, rows = ht_rows)
     } else {
-      if (identical(opts$data_type, "raw")) {
-        d_ht <- as.data.frame(lavaan::lavInspect(lav, "data"))
-        colnames(d_ht) <- lav@Data@ov.names[[1L]]
-        sc_ht <- NULL
-      } else {
-        d_ht <- NULL
-        sc_ht <- samp_cov
-        colnames(sc_ht) <- rownames(sc_ht) <- lav@Data@ov.names[[1L]]
-      }
-      hr <- tryCatch(suppressWarnings(semTools::htmt(model = htmt_mod, data = d_ht, sample.cov = sc_ht, missing = miss_mode, ordered = ord_vars)),
-                     error = function(e) NULL)
+      sc_ht <- if (identical(opts$data_type, "raw")) NULL else samp_cov
+      hr <- .step_cfa_htmt(lav = lav, htmt_mod = htmt_mod, group_name = NULL, samp_cov = sc_ht)
       if (!is.null(hr)) {
         hr[upper.tri(hr)] <- NA_real_
         .emit_matrix_table(report, "htmt", "Heterotrait-monotrait ratio", hr, fac_titles, lower_tri_only = TRUE)
@@ -1063,7 +1112,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
   }
 
   if (isTRUE(opts$reliability)) {
-    rel <- tryCatch(.cfa_reliability_coeffs(lav, fac_safe), error = function(e) e)
+    rel <- .step_cfa_reliability(lav, fac_safe)
     if (inherits(rel, "error")) {
       report$callout(id = "reliability_err", content = sprintf("Reliability coefficients could not be computed: %s", conditionMessage(rel)),
                      level = "warning", title = "Reliability")
@@ -1206,8 +1255,11 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
 
   # 9. Plots: Path Plot & Misfit Plot
   if (isTRUE(opts$path_plot)) {
-    std_sol <- suppressWarnings(as.data.frame(lavaan::standardizedSolution(lav, type = "std.all")))
-    pe_plot <- if (isTRUE(opts$path_plot_standardized)) std_sol else pe_unstd
+    pe_plot <- if (isTRUE(opts$path_plot_standardized)) {
+      if (!is.null(std_sol_all)) std_sol_all else suppressWarnings(as.data.frame(lavaan::standardizedSolution(lav, type = "std.all")))
+    } else {
+      pe_unstd
+    }
     if (!("est" %in% names(pe_plot)) && ("est.std" %in% names(pe_plot))) {
       pe_plot$est <- pe_plot$est.std
     }
@@ -1337,7 +1389,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
 
   # 11. Save factor scores to dataset
   if (isTRUE(opts$factor_score_saved_to_data) && identical(opts$data_type, "raw")) {
-    sc <- tryCatch(lavaan::lavPredict(lav), error = function(e) NULL)
+    sc <- .step_cfa_predict(lav)
     if (!is.null(sc)) {
       if (has_grp && is.list(sc)) {
         for (gi in seq_along(grp_labs)) {

@@ -34,10 +34,9 @@ latentClassAnalysisOptions <- jaspNg::jasp_options(
   max(0.0, min(1.0, ent))
 }
 
-.step_lca_fit_k <- jaspNg::jasp_step(cache = "auto") %jasp% function(
-    lca_df, k, max_iter, nrep, na_rm, set_seed, seed) {
+.lca_fit_k_impl <- function(lca_df, k, max_iter, nrep, na_rm, seed = NULL) {
   safe_cols <- names(lca_df)
-  f <- stats::as.formula(paste0("cbind(", paste(safe_cols, collapse = ", "), ") ~ 1"))
+  f <- stats::as.formula(paste0("cbind(", paste(safe_cols, collapse = ", "), ") ~ 1"), env = baseenv())
 
   run_one_k <- function() {
     if (k == 1L || nrep <= 1L) {
@@ -87,11 +86,16 @@ latentClassAnalysisOptions <- jaspNg::jasp_options(
     if (!is.null(best_fit)) best_fit else (last_err %||% simpleError("poLCA estimation failed."))
   }
 
-  if (isTRUE(set_seed)) {
+  if (!is.null(seed)) {
     jaspNg::jasp_with_seed(as.integer(seed), run_one_k())
   } else {
     run_one_k()
   }
+}
+
+.step_lca_fit_k <- jaspNg::jasp_step(cache = "always") %jasp% function(
+    lca_df, k, max_iter, nrep, na_rm, seed = 1L) {
+  .lca_fit_k_impl(lca_df, k = k, max_iter = max_iter, nrep = nrep, na_rm = na_rm, seed = seed)
 }
 
 .lca_emit_model_outputs <- function(report, fit, k, indicators, amap, lvls_by_var, opts,
@@ -241,15 +245,25 @@ latentClassAnalysis <- jaspNg::jasp_analysis(
   fits <- vector("list", K)
   for (k in seq_len(K)) {
     jaspNg::jasp_check_cancelled()
-    fits[[k]] <- .step_lca_fit_k(
-      lca_df   = lca_df,
-      k        = k,
-      max_iter = opts$max_iterations,
-      nrep     = opts$number_of_random_starts,
-      na_rm    = na_rm,
-      set_seed = opts$set_seed,
-      seed     = opts$seed
-    )
+    fits[[k]] <- if (isTRUE(opts$set_seed)) {
+      .step_lca_fit_k(
+        lca_df   = lca_df,
+        k        = k,
+        max_iter = opts$max_iterations,
+        nrep     = opts$number_of_random_starts,
+        na_rm    = na_rm,
+        seed     = as.integer(opts$seed)
+      )
+    } else {
+      .lca_fit_k_impl(
+        lca_df   = lca_df,
+        k        = k,
+        max_iter = opts$max_iterations,
+        nrep     = opts$number_of_random_starts,
+        na_rm    = na_rm,
+        seed     = NULL
+      )
+    }
   }
 
   # 1. Model Fit comparison table

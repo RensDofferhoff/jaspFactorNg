@@ -39,7 +39,7 @@ exploratoryFactorAnalysisOptions <- jaspNg::jasp_options(
 )
 
 .step_efa_fit <- jaspNg::jasp_step(cache = "auto") %jasp% function(
-    df_safe, cov_mat, poly_cor, n_fac, rotate, fm_method, base_decomp, data_type, n_obs, want_scores) {
+    df_safe, cov_mat, poly_cor, n_fac, rotate, fm_method, base_decomp, data_type, n_obs) {
   use_cov <- identical(base_decomp, "covarianceMatrix")
   use_poly <- !is.null(poly_cor)
   r_input <- if (use_poly) poly_cor else if (identical(data_type, "varianceCovariance")) cov_mat else df_safe
@@ -78,15 +78,7 @@ exploratoryFactorAnalysisOptions <- jaspNg::jasp_options(
     jaspNg::jasp_validation_error(sprintf("Estimation failed. Internal error message: %s", msg))
   }
 
-  scores_mat <- fit$scores
-  if (isTRUE(want_scores) && is.null(scores_mat) && identical(data_type, "raw")) {
-    scores_mat <- tryCatch(
-      psych::factor.scores(df_safe, fit, method = "Thurstone")$scores,
-      error = function(e) NULL
-    )
-  }
-
-  list(fit = fit, scores = scores_mat)
+  list(fit = fit, scores = fit$scores)
 }
 
 #' Exploratory Factor Analysis (`jaspFactorNg`).
@@ -122,7 +114,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
     identical(opts$base_decomposition_on, "polychoricTetrachoricCorrelationMatrix") &&
     any(prep$var_types %in% c("ordinal", "nominal"))
 
-  poly_cor <- if (use_poly) .step_poly_cor(prep$df_safe, prep$var_types, prep$amap$display) else NULL
+  poly_cor <- if (use_poly) .get_poly_cor(prep$df_safe, prep$var_types, prep$amap$display) else NULL
   cor_mat_for_checks <- if (use_poly) {
     poly_cor
   } else if (identical(opts$data_type, "varianceCovariance")) {
@@ -136,7 +128,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
   pa_res <- if (need_pa) {
     pa_in <- if (!is.null(cor_mat_for_checks)) cor_mat_for_checks else prep$df_safe
     pa_n  <- if (!is.null(cor_mat_for_checks)) prep$n_obs else NULL
-    .step_parallel_analysis(
+    .run_parallel_analysis(
       mat_or_df = pa_in,
       fa_method = "fa",
       n_iter    = opts$parallel_analysis_iterations,
@@ -183,8 +175,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
     fm_method   = fm_code,
     base_decomp = opts$base_decomposition_on,
     data_type   = opts$data_type,
-    n_obs       = prep$n_obs,
-    want_scores = isTRUE(opts$score_saved_to_data)
+    n_obs       = prep$n_obs
   )
   efa_res <- fit_out$fit
 
@@ -453,17 +444,20 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
   }
 
   # 10. Save factor scores to dataset
-  if (isTRUE(opts$score_saved_to_data) && identical(opts$data_type, "raw") && !is.null(fit_out$scores)) {
-    .emit_scores_output_columns(
-      report        = report,
-      scores_mat    = fit_out$scores,
-      prefix        = opts$score_saved_to_data_prefix,
-      col_suffixes  = as.character(seq_len(ncol(fit_out$scores))),
-      complete_mask = prep$complete_mask,
-      nrow_all      = prep$nrow_all,
-      data          = data,
-      key_prefix    = "fa_score"
-    )
+  if (isTRUE(opts$score_saved_to_data) && identical(opts$data_type, "raw")) {
+    scores_mat <- fit_out$scores %||% .step_factor_scores(prep$df_safe, efa_res)
+    if (!is.null(scores_mat)) {
+      .emit_scores_output_columns(
+        report        = report,
+        scores_mat    = scores_mat,
+        prefix        = opts$score_saved_to_data_prefix,
+        col_suffixes  = as.character(seq_len(ncol(scores_mat))),
+        complete_mask = prep$complete_mask,
+        nrow_all      = prep$nrow_all,
+        data          = data,
+        key_prefix    = "fa_score"
+      )
+    }
   }
 
   report
