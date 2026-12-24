@@ -228,7 +228,12 @@ latentClassAnalysis <- jaspNg::jasp_analysis(
   for (i in seq_along(indics)) {
     fvec <- droplevels(as.factor(df_raw[[indics[i]]]))
     if (nlevels(fvec) < 2L) {
-      jaspNg::jasp_validation_error(sprintf("Indicator '%s' must have at least 2 distinct observed categories.", amap$display[i]))
+      jaspNg::jasp_validation_error(
+        sprintf("Indicator '%s' must have at least 2 distinct observed categories.", amap$display[i]),
+        option = "indicators",
+        variable = amap$display[i],
+        code = "min_levels"
+      )
     }
     lvls_by_var[[i]] <- levels(fvec)
     lca_cols[[i]] <- as.integer(fvec)

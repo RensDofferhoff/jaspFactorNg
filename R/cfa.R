@@ -578,7 +578,13 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       gv <- as.character(df_raw[[grp_tok]])
       lvls <- sort(unique(gv[!is.na(gv) & nzchar(gv)]))
       if (length(lvls) < 2L) {
-        jaspNg::jasp_validation_error(sprintf("Grouping variable '%s' must have at least 2 levels.", .disp_name(data, grp_tok)))
+        grp_disp <- .disp_name(data, grp_tok)
+        jaspNg::jasp_validation_error(
+          sprintf("Grouping variable '%s' must have at least 2 levels.", grp_disp),
+          option = "group",
+          variable = grp_disp,
+          code = "min_levels"
+        )
       }
       safe_cols_list[["grp_col"]] <- factor(gv, levels = lvls)
       grp_safe <- "grp_col"
