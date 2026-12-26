@@ -289,7 +289,60 @@
 }
 
 .step_mardia <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe) {
-  suppressWarnings(psych::mardia(df_safe, plot = FALSE))
+  # Standardize columns before Mardia's test (affine-invariant) so mixed-scale data
+  # like contExpon (~1e57 alongside ~1) does not trigger false singularity in solve(S).
+  df_s <- df_safe
+  for (j in seq_along(df_s)) {
+    v <- as.numeric(df_s[[j]])
+    s <- stats::sd(v, na.rm = TRUE)
+    if (!is.finite(s) || s == 0) return(NULL)
+    df_s[[j]] <- (v - mean(v, na.rm = TRUE)) / s
+  }
+  tryCatch(
+    suppressWarnings(psych::mardia(df_s, plot = FALSE)),
+    error = function(e) NULL
+  )
+}
+
+#' Uniform covariance-scale helper for `psych::principal`/`psych::fa` when `covar = TRUE`.
+#' Prevents `cor.smooth()` clamping eigenvalues < 1e-16 on tiny-scale (~1e-100) data
+#' and overflow on huge-scale (~1e99) data.
+.rescale_cov_input <- function(r_input, data_type) {
+  if (identical(data_type, "varianceCovariance") && is.matrix(r_input)) {
+    s <- sqrt(max(diag(r_input)))
+    if (!is.finite(s) || s <= 0 || (s >= 1e-3 && s <= 1e3)) {
+      return(list(input = r_input, scale = 1.0))
+    }
+    return(list(input = r_input / (s * s), scale = s))
+  }
+  if (is.data.frame(r_input)) {
+    sds <- vapply(r_input, function(v) stats::sd(as.numeric(v), na.rm = TRUE), numeric(1L))
+    s <- max(sds[is.finite(sds)], 0)
+    if (!is.finite(s) || s <= 0 || (s >= 1e-3 && s <= 1e3)) {
+      return(list(input = r_input, scale = 1.0))
+    }
+    df_s <- as.data.frame(lapply(r_input, function(v) as.numeric(v) / s), stringsAsFactors = FALSE)
+    names(df_s) <- names(r_input)
+    return(list(input = df_s, scale = s))
+  }
+  list(input = r_input, scale = 1.0)
+}
+
+.unscale_cov_fit <- function(fit, s) {
+  if (!is.finite(s) || s == 1.0) return(fit)
+  s2 <- s * s
+  if (!is.null(fit$values))       fit$values       <- fit$values * s2
+  if (!is.null(fit$e.values))     fit$e.values     <- fit$e.values * s2
+  if (!is.null(fit$loadings))     fit$loadings[]   <- unclass(fit$loadings) * s
+  if (!is.null(fit$Structure))    fit$Structure[]  <- unclass(fit$Structure) * s
+  if (!is.null(fit$uniquenesses)) fit$uniquenesses <- fit$uniquenesses * s2
+  if (!is.null(fit$communality))  fit$communality  <- fit$communality * s2
+  if (!is.null(fit$communalities)) fit$communalities <- fit$communalities * s2
+  if (!is.null(fit$residual))     fit$residual     <- fit$residual * s2
+  if (!is.null(fit$Vaccounted) && "SS loadings" %in% rownames(fit$Vaccounted)) {
+    fit$Vaccounted["SS loadings", ] <- fit$Vaccounted["SS loadings", ] * s2
+  }
+  fit
 }
 
 .parallel_analysis_impl <- function(
@@ -402,11 +455,21 @@
 
 .emit_mardia_table <- function(report, mar_res, k, id = "assumptions/mardia") {
   df_skew <- as.integer(round((k * (k + 1L) * (k + 2L)) / 6L))
-  rows <- list(
-    list(test = "Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$skew), df = df_skew, p = as.numeric(mar_res$p.skew)),
-    list(test = "Small Sample Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$small.skew), df = df_skew, p = as.numeric(mar_res$p.small)),
-    list(test = "Kurtosis", coef = as.numeric(mar_res$b2p), stat = as.numeric(mar_res$kurtosis), df = NULL, p = as.numeric(mar_res$p.kurt))
-  )
+  if (is.null(mar_res)) {
+    rows <- list(
+      list(test = "Skewness", coef = NA_real_, stat = NA_real_, df = df_skew, p = NA_real_),
+      list(test = "Small Sample Skewness", coef = NA_real_, stat = NA_real_, df = df_skew, p = NA_real_),
+      list(test = "Kurtosis", coef = NA_real_, stat = NA_real_, df = NULL, p = NA_real_)
+    )
+    fns <- .make_fn("Mardia's test could not be computed because the covariance matrix is singular.")
+  } else {
+    rows <- list(
+      list(test = "Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$skew), df = df_skew, p = as.numeric(mar_res$p.skew)),
+      list(test = "Small Sample Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$small.skew), df = df_skew, p = as.numeric(mar_res$p.small)),
+      list(test = "Kurtosis", coef = as.numeric(mar_res$b2p), stat = as.numeric(mar_res$kurtosis), df = NULL, p = as.numeric(mar_res$p.kurt))
+    )
+    fns <- .make_fn("The statistic for skewness is assumed to be Chi-squared distributed and the statistic for kurtosis standard normal.")
+  }
   report$table(
     id = id,
     title = "Mardia's Test of Multivariate Normality",
@@ -418,7 +481,7 @@
       jaspNg::jasp_col("p", "p", "pvalue")
     ),
     rows = rows,
-    footnotes = .make_fn("The statistic for skewness is assumed to be Chi-squared distributed and the statistic for kurtosis standard normal.")
+    footnotes = fns
   )
 }
 

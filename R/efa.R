@@ -50,6 +50,13 @@ exploratoryFactorAnalysisOptions <- jaspNg::jasp_options(
     "cor"
   )
 
+  cov_scale <- 1.0
+  if (use_cov && !use_poly) {
+    sc <- .rescale_cov_input(r_input, data_type)
+    r_input <- sc$input
+    cov_scale <- sc$scale
+  }
+
   fit <- tryCatch(
     .with_bimin(rotate, suppressWarnings(
       psych::fa(
@@ -78,6 +85,7 @@ exploratoryFactorAnalysisOptions <- jaspNg::jasp_options(
     jaspNg::jasp_validation_error(sprintf("Estimation failed. Internal error message: %s", msg))
   }
 
+  if (cov_scale != 1.0) fit <- .unscale_cov_fit(fit, cov_scale)
   list(fit = fit, scores = fit$scores)
 }
 
