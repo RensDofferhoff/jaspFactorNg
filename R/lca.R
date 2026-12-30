@@ -86,11 +86,7 @@ latentClassAnalysisOptions <- jaspNg::jasp_options(
     if (!is.null(best_fit)) best_fit else (last_err %||% simpleError("poLCA estimation failed."))
   }
 
-  if (!is.null(seed)) {
-    jaspNg::jasp_with_seed(as.integer(seed), run_one_k())
-  } else {
-    run_one_k()
-  }
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_one_k())
 }
 
 .step_lca_fit_k <- jaspNg::jasp_step(cache = "always") %jasp% function(

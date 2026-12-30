@@ -82,7 +82,7 @@ numberOfFactors <- jaspNg::jasp_analysis(
   cor_mat <- if (use_poly) {
     .get_poly_cor(prep$df_safe, prep$var_types, prep$amap$display)
   } else if (identical(opts$data_type, "varianceCovariance")) {
-    stats::cov2cor(prep$cov_mat)
+    jaspStatsNg::js_cov2cor(prep$cov_mat)
   } else {
     stats::cor(prep$df_safe, use = "pairwise.complete.obs")
   }

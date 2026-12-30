@@ -360,7 +360,7 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
       error = function(e) e
     )
   }
-  boot_res <- if (!is.null(iseed)) jaspNg::jasp_with_seed(iseed, run_boot()) else run_boot()
+  boot_res <- jaspNg::jasp_with_optional_seed(!is.null(iseed), iseed, run_boot())
   if (inherits(boot_res, "error")) {
     jaspNg::jasp_validation_error(sprintf("Bootstrap estimation failed: %s", conditionMessage(boot_res)))
   }
@@ -828,7 +828,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         kmo_cols <- c(list(jaspNg::jasp_col("indicator", "Indicator", "string")),
                       lapply(seq_along(grp_labs), function(gi) jaspNg::jasp_col(paste0("g", gi), grp_labs[gi], "number", overtitle = "MSA")))
         kmo_mats <- lapply(grp_labs, function(gl) {
-          kr <- .step_kmo(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), is_cor = TRUE)
+          kr <- .step_kmo(jaspStatsNg::js_cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), is_cor = TRUE)
           c(as.numeric(kr$MSAi), as.numeric(kr$MSA))
         })
         kmo_rows <- lapply(seq_along(ind_disp), function(ri) {
@@ -844,7 +844,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         b_row <- list()
         for (gi in seq_along(grp_labs)) {
           gl <- grp_labs[gi]
-          br <- .step_bartlett(stats::cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), n_obs = ns[gi])
+          br <- .step_bartlett(jaspStatsNg::js_cov2cor(cov_impl[[gl]]$cov + cov_res[[gl]]$cov), n_obs = ns[gi])
           b_cols <- c(b_cols, list(
             jaspNg::jasp_col(paste0("chisq_", gi), "\u03a7\u00b2", "number", overtitle = gl),
             jaspNg::jasp_col(paste0("df_", gi), "df", "int", overtitle = gl),
@@ -857,7 +857,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         report$table(id = "assumptions/bartlett", title = "Bartlett's test of sphericity", columns = b_cols, rows = list(b_row))
       }
     } else {
-      obs_cor <- stats::cov2cor(cov_impl$cov + cov_res$cov)
+      obs_cor <- jaspStatsNg::js_cov2cor(cov_impl$cov + cov_res$cov)
       if (isTRUE(opts$kaiser_meyer_olkin_test)) {
         kr <- .step_kmo(obs_cor, is_cor = TRUE)
         vars_k <- names(kr$MSAi)

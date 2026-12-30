@@ -127,7 +127,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
   cor_mat_for_checks <- if (use_poly) {
     poly_cor
   } else if (identical(opts$data_type, "varianceCovariance")) {
-    stats::cov2cor(prep$cov_mat)
+    jaspStatsNg::js_cov2cor(prep$cov_mat)
   } else {
     NULL
   }

@@ -2,8 +2,6 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-.bt <- function(x) paste0("`", gsub("`", "", as.character(x), fixed = TRUE), "`")
-
 .disp_name <- function(data, col) {
   if (is.null(col) || !nzchar(col)) return("")
   out <- tryCatch(data$display_name(col), error = function(e) col)
@@ -15,17 +13,17 @@
 }
 
 .make_alias_map <- function(cols, data, prefix = "v") {
-  cols <- unique(as.character(cols))
-  safe <- paste0(prefix, seq_along(cols))
-  disp <- vapply(cols, function(c) .disp_name(data, c), character(1L), USE.NAMES = FALSE)
+  am <- jaspNg::jasp_alias_map(cols, prefix = prefix)
+  disp <- vapply(am$cols, function(c) .disp_name(data, c), character(1L), USE.NAMES = FALSE)
+  safe <- unname(am$to_safe)
   list(
-    tokens          = cols,
+    tokens          = am$cols,
     safe            = safe,
     display         = disp,
-    token_to_safe   = stats::setNames(safe, cols),
-    safe_to_token   = stats::setNames(cols, safe),
+    token_to_safe   = am$to_safe,
+    safe_to_token   = am$to_orig,
     safe_to_display = stats::setNames(disp, safe),
-    token_to_disp   = stats::setNames(disp, cols)
+    token_to_disp   = stats::setNames(disp, am$cols)
   )
 }
 
@@ -42,13 +40,10 @@
 }
 
 .coerce_to_numeric <- function(x) {
-  if (is.numeric(x)) return(as.numeric(x))
-  x_char <- as.character(x)
-  x_num <- suppressWarnings(as.numeric(x_char))
-  if (is.factor(x) || is.ordered(x)) {
-    non_miss <- !is.na(x_char) & nzchar(x_char)
-    if (all(!is.na(x_num[non_miss]))) return(x_num)
-    return(as.numeric(x))
+  x_num <- jaspNg::jasp_to_numeric(x)
+  if (is.factor(x)) {
+    non_miss <- !is.na(x) & nzchar(trimws(as.character(x)))
+    if (any(is.na(x_num[non_miss]))) return(as.numeric(x))
   }
   x_num
 }
@@ -159,7 +154,7 @@
     if (sum(is.finite(v)) < p) {
       jaspNg::jasp_validation_error(sprintf("Data not valid: too many missing values in variable '%s'.", amap$display[j]))
     }
-    s <- stats::sd(v, na.rm = TRUE)
+    s <- jaspStatsNg::js_safe_std(v)
     if (!is.finite(s) || s == 0) {
       jaspNg::jasp_validation_error(sprintf("Data not valid: variable '%s' has zero variance.", amap$display[j]))
     }
@@ -263,19 +258,8 @@
 }
 
 .step_mardia <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe) {
-  # Standardize columns before Mardia's test (affine-invariant) so mixed-scale data
-  # like contExpon (~1e57 alongside ~1) does not trigger false singularity in solve(S).
-  df_s <- df_safe
-  for (j in seq_along(df_s)) {
-    v <- as.numeric(df_s[[j]])
-    s <- stats::sd(v, na.rm = TRUE)
-    if (!is.finite(s) || s == 0) return(NULL)
-    df_s[[j]] <- (v - mean(v, na.rm = TRUE)) / s
-  }
-  tryCatch(
-    suppressWarnings(psych::mardia(df_s, plot = FALSE)),
-    error = function(e) NULL
-  )
+  res <- jaspStatsNg::js_mardia_test(df_safe, ddof = 1L)
+  if (!is.finite(res$skew)) NULL else res
 }
 
 #' Uniform covariance-scale helper for `psych::principal`/`psych::fa` when `covar = TRUE`.
@@ -283,14 +267,11 @@
 #' and overflow on huge-scale (~1e99) data.
 .rescale_cov_input <- function(r_input, data_type) {
   if (identical(data_type, "varianceCovariance") && is.matrix(r_input)) {
-    s <- sqrt(max(diag(r_input)))
-    if (!is.finite(s) || s <= 0 || (s >= 1e-3 && s <= 1e3)) {
-      return(list(input = r_input, scale = 1.0))
-    }
-    return(list(input = r_input / (s * s), scale = s))
+    sc <- jaspStatsNg::js_scale_cov_mat(r_input)
+    return(list(input = sc$scaled, scale = sqrt(sc$scale)))
   }
   if (is.data.frame(r_input)) {
-    sds <- vapply(r_input, function(v) stats::sd(as.numeric(v), na.rm = TRUE), numeric(1L))
+    sds <- vapply(r_input, jaspStatsNg::js_safe_std, numeric(1L))
     s <- max(sds[is.finite(sds)], 0)
     if (!is.finite(s) || s <= 0 || (s >= 1e-3 && s <= 1e3)) {
       return(list(input = r_input, scale = 1.0))
@@ -336,11 +317,7 @@
     }
   }
 
-  pa <- if (!is.null(seed)) {
-    jaspNg::jasp_with_seed(as.integer(seed), run_pa())
-  } else {
-    run_pa()
-  }
+  pa <- jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_pa())
 
   pc_based <- identical(fa_method, "pc")
   real_eig <- if (pc_based) as.numeric(pa$pc.values) else as.numeric(pa$fa.values)
@@ -430,7 +407,7 @@
 
 .emit_mardia_table <- function(report, mar_res, k, id = "assumptions/mardia") {
   df_skew <- as.integer(round((k * (k + 1L) * (k + 2L)) / 6L))
-  if (is.null(mar_res)) {
+  if (is.null(mar_res) || !is.finite(mar_res$skew)) {
     rows <- list(
       list(test = "Skewness", coef = NA_real_, stat = NA_real_, df = df_skew, p = NA_real_),
       list(test = "Small Sample Skewness", coef = NA_real_, stat = NA_real_, df = df_skew, p = NA_real_),
@@ -439,9 +416,9 @@
     fns <- "Mardia's test could not be computed because the covariance matrix is singular."
   } else {
     rows <- list(
-      list(test = "Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$skew), df = df_skew, p = as.numeric(mar_res$p.skew)),
-      list(test = "Small Sample Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$small.skew), df = df_skew, p = as.numeric(mar_res$p.small)),
-      list(test = "Kurtosis", coef = as.numeric(mar_res$b2p), stat = as.numeric(mar_res$kurtosis), df = NULL, p = as.numeric(mar_res$p.kurt))
+      list(test = "Skewness", coef = as.numeric(mar_res$skew), stat = as.numeric(mar_res$large_skew_stat), df = df_skew, p = as.numeric(mar_res$large_skew_p)),
+      list(test = "Small Sample Skewness", coef = as.numeric(mar_res$skew), stat = as.numeric(mar_res$small_skew_stat), df = df_skew, p = as.numeric(mar_res$small_skew_p)),
+      list(test = "Kurtosis", coef = as.numeric(mar_res$kurt), stat = as.numeric(mar_res$kurt_stat), df = NULL, p = as.numeric(mar_res$kurt_p))
     )
     fns <- "The statistic for skewness is assumed to be Chi-squared distributed and the statistic for kurtosis standard normal."
   }
