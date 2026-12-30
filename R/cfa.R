@@ -1,12 +1,18 @@
 # Confirmatory Factor Analysis (`jaspFactorNg`) — R NG SDK.
 # Wired 1:1 to upstream `confirmatoryFactorAnalysis.qml` with Classic numerical parity.
 
+CfaFactorItemSchema <- jaspNg::jasp_options(
+  name       = jaspNg::opt_string(default = ""),
+  title      = jaspNg::opt_string(default = ""),
+  indicators = jaspNg::opt_vars(default = character(0))
+)
+
 confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
-  factors                             = jaspNg::opt_list(default = list()),
+  factors                             = jaspNg::opt_list(default = list(), item_schema = CfaFactorItemSchema),
   data_type                           = jaspNg::opt_enum(c("raw", "varianceCovariance"), default = "raw"),
   sample_size                         = jaspNg::opt_int(default = 200L, min = 2L),
   available_factors                   = jaspNg::opt_any(default = NULL),
-  second_order                        = jaspNg::opt_any(default = list()),
+  second_order                        = jaspNg::opt_vars(default = character(0)),
   mean_structure                      = jaspNg::opt_bool(default = FALSE),
   mean_structure_intercept_fixed_to_zero = jaspNg::opt_enum(c("latent", "manifest", "meanManifest"), default = "latent"),
   factors_uncorrelated                = jaspNg::opt_bool(default = FALSE),
@@ -44,7 +50,7 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
   ), default = "default"),
   se_type                             = jaspNg::opt_enum(c("default", "standard", "robust", "bootstrap"), default = "default"),
   bootstrap_samples                   = jaspNg::opt_int(default = 1000L, min = 10L),
-  ci_level                            = jaspNg::opt_number(default = 0.95, min = 0.001, max = 99.99),
+  ci_level                            = jaspNg::opt_ci(default = 0.95),
   na_action                           = jaspNg::opt_enum(c("fiml", "listwise", "pairwise", "twoStage", "robustTwoStage"), default = "fiml"),
   standardized                        = jaspNg::opt_enum(c("none", "latentVariables", "all", "noExogenousCovariates"), default = "none"),
   factor_score_saved_to_data          = jaspNg::opt_bool(default = FALSE),
@@ -64,32 +70,34 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
 )
 
 .cfa_parse_factors <- function(raw_factors) {
-  val <- .unwrap_val(raw_factors)
+  val <- jaspNg::jasp_unwrap_qml(raw_factors)
   if (!is.list(val) || length(val) == 0L) return(list())
   out <- list()
   for (i in seq_along(val)) {
     f <- val[[i]]
     if (!is.list(f)) next
-    indics <- .unwrap_var_vec(f$indicators)
+    indics <- as.character(unlist(jaspNg::jasp_unwrap_qml_recursive(f$indicators), use.names = FALSE))
+    indics <- indics[!is.na(indics) & nzchar(indics)]
     if (length(indics) == 0L) next
-    nm <- as.character(f$name %||% paste0("Factor", i))[1L]
-    tt <- as.character(f$title %||% nm)[1L]
-    out[[length(out) + 1L]] <- list(name = nm, title = tt, indicators = indics)
+    raw_nm <- jaspNg::jasp_unwrap_scalar(f$name)
+    nm <- if (!is.null(raw_nm) && nzchar(as.character(raw_nm)[1L])) as.character(raw_nm)[1L] else paste0("Factor", i)
+    raw_tt <- jaspNg::jasp_unwrap_scalar(f$title)
+    tt <- if (!is.null(raw_tt) && nzchar(as.character(raw_tt)[1L])) as.character(raw_tt)[1L] else nm
+    tmap <- if (inherits(f, "jasp_options")) jaspNg::jasp_qml_type_map(f, "indicators") else character(0)
+    out[[length(out) + 1L]] <- list(name = nm, title = tt, indicators = indics, types = tmap)
   }
   out
 }
 
 .cfa_parse_rescov <- function(raw_rc, all_indics, data) {
-  val <- .unwrap_val(raw_rc)
+  val <- jaspNg::jasp_unwrap_qml(raw_rc)
   if (!is.list(val) || length(val) == 0L) return(list(ready = TRUE, pairs = list()))
   disp_map <- stats::setNames(all_indics, vapply(all_indics, function(c) .disp_name(data, c), character(1L)))
   pairs <- list()
   for (el in val) {
-    pair <- if (is.list(el) && !is.null(el$variable)) {
-      .unwrap_var_vec(el$variable)
-    } else {
-      .unwrap_var_vec(el)
-    }
+    raw_pair <- if (is.list(el) && !is.null(el$variable)) el$variable else el
+    pair <- as.character(unlist(jaspNg::jasp_unwrap_qml_recursive(raw_pair), use.names = FALSE))
+    pair <- pair[!is.na(pair) & nzchar(pair)]
     if (length(pair) == 0L) next
     if (length(pair) < 2L) return(list(ready = FALSE, pairs = list()))
     mapped <- vapply(pair[1:2], function(p) {
@@ -478,7 +486,8 @@ confirmatoryFactorAnalysisOptions <- jaspNg::jasp_options(
 }
 
 .cfa_translate_label <- function(x, safe_to_disp_map) {
-  vapply(as.character(x), function(nm) safe_to_disp_map[[nm]] %||% nm, character(1L), USE.NAMES = FALSE)
+  vapply(as.character(x), function(nm) jaspNg::jasp_safe_lookup(safe_to_disp_map, nm, default = nm),
+         character(1L), USE.NAMES = FALSE)
 }
 
 #' Confirmatory Factor Analysis (`jaspFactorNg`).
@@ -531,7 +540,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
   fac_safe <- paste0("F", seq_along(factors))
 
   # Parse second-order factor indicators (matching title or name)
-  so_raw <- .unwrap_var_vec(opts$second_order)
+  so_raw <- opts$second_order
   so_safe <- character(0)
   if (length(so_raw) > 0L) {
     for (sr in so_raw) {
@@ -560,7 +569,11 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
   nrow_all <- nrow(df_raw)
 
   if (identical(opts$data_type, "raw")) {
-    var_types <- .infer_var_types(all_indics, df_raw)
+    qml_type_map <- character(0)
+    for (f in factors) {
+      if (length(f$types) > 0L) qml_type_map[names(f$types)] <- unname(f$types)
+    }
+    var_types <- .infer_var_types(all_indics, df_raw, qml_types = qml_type_map)
     if (nrow(df_raw) <= length(all_indics)) {
       jaspNg::jasp_validation_error("Not more cases than number of variables. Is your data a variance-covariance matrix?")
     }
@@ -575,8 +588,10 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       }
     }
     if (has_grp) {
-      gv <- as.character(df_raw[[grp_tok]])
-      lvls <- sort(unique(gv[!is.na(gv) & nzchar(gv)]))
+      gv_raw <- df_raw[[grp_tok]]
+      lvls <- jaspNg::jasp_factor_levels(gv_raw, observed_only = TRUE)
+      lvls <- lvls[nzchar(lvls)]
+      gv <- jaspNg::jasp_format_level(gv_raw)
       if (length(lvls) < 2L) {
         grp_disp <- .disp_name(data, grp_tok)
         jaspNg::jasp_validation_error(
@@ -694,7 +709,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("pvalue", "p", "pvalue")
     ),
     rows = chi_rows,
-    footnotes = .make_fn(fn_main)
+    footnotes = fn_main
   )
 
   # 2. Additional Fit Measures
@@ -717,8 +732,11 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         list(index = "Bollen's Incremental Fit Index (IFI)",     value = get_fm("ifi.scaled", "ifi")),
         list(index = "Relative Noncentrality Index (RNI)",       value = get_fm("rni.scaled", "rni"))
       )
-      idx_fn <- .make_fn(if (ordered_vars) "Except for the PNFI, the fit indices are scaled because of categorical variables in the data."
-                         else "Except for the PNFI, the fit indices are scaled because a robust estimator was used.")
+      idx_fn <- if (ordered_vars) {
+        "Except for the PNFI, the fit indices are scaled because of categorical variables in the data."
+      } else {
+        "Except for the PNFI, the fit indices are scaled because a robust estimator was used."
+      }
     } else {
       idx_rows <- list(
         list(index = "Comparative Fit Index (CFI)",              value = get_fm("cfi")),
@@ -748,7 +766,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       list(index = "Sample-size adjusted Bayesian (SSABIC)", value = get_fm("bic2"))
     )
     ic_fn <- if (all(is.na(c(get_fm("logl"), get_fm("aic"), get_fm("bic"))))) {
-      .make_fn("Information criteria are only available with ML-type estimators.")
+      "Information criteria are only available with ML-type estimators."
     } else NULL
     report$table(
       id = "fit/ic",
@@ -786,8 +804,8 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       )
     }
     oth_fn <- if (use_scaled) {
-      .make_fn(if (ordered_vars) "The RMSEA results are scaled because of categorical variables in the data."
-               else "The RMSEA results are scaled because a robust estimator was used.")
+      if (ordered_vars) "The RMSEA results are scaled because of categorical variables in the data."
+      else "The RMSEA results are scaled because a robust estimator was used."
     } else NULL
     report$table(
       id = "fit/others",
@@ -843,7 +861,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
       if (isTRUE(opts$kaiser_meyer_olkin_test)) {
         kr <- .step_kmo(obs_cor, is_cor = TRUE)
         vars_k <- names(kr$MSAi)
-        disp_k <- c(vapply(vars_k, function(v) safe_to_disp[[v]] %||% v, character(1L), USE.NAMES = FALSE), "Overall")
+        disp_k <- c(.cfa_translate_label(vars_k, safe_to_disp), "Overall")
         vals_k <- c(as.numeric(kr$MSAi), as.numeric(kr$MSA))
         kmo_rows <- lapply(seq_along(disp_k), function(ri) list(indicator = disp_k[ri], msa = vals_k[ri]))
         report$table(
@@ -886,7 +904,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
   }
 
   # 5. Parameter Estimates Tables
-  ci_lvl <- .norm_ci(opts$ci_level)
+  ci_lvl <- opts$ci_level
   ci_ot <- sprintf("%g%% Confidence Interval", round(ci_lvl * 100, 2))
   want_std <- !identical(opts$standardized, "none")
   std_type <- switch(opts$standardized,
@@ -913,7 +931,7 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
 
   grp_labs <- if (has_grp) lav@Data@group.label else NULL
   boot_fn <- if (identical(opts$se_type, "bootstrap") && !is.null(lav@boot$coef) && nrow(lav@boot$coef) < opts$bootstrap_samples) {
-    .make_fn(sprintf("Not all bootstrap samples were successful: CI based on %.0f samples.", nrow(lav@boot$coef)))
+    sprintf("Not all bootstrap samples were successful: CI based on %.0f samples.", nrow(lav@boot$coef))
   } else NULL
 
   build_pe_rows <- function(sub_df, cols_keep, op_sym = NULL) {
@@ -1124,7 +1142,9 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
                      level = "warning", title = "Reliability")
     } else {
       comp_names <- colnames(rel$omega)
-      comp_disp <- vapply(comp_names, function(cn) if (identical(cn, "total")) "Total" else safe_to_disp[[cn]] %||% cn, character(1L))
+      comp_disp <- vapply(comp_names, function(cn) {
+        if (identical(cn, "total")) "Total" else jaspNg::jasp_safe_lookup(safe_to_disp, cn, default = cn)
+      }, character(1L))
       rel_cols <- list()
       if (has_grp) rel_cols <- c(rel_cols, list(jaspNg::jasp_col("group", "Group", "string", combine_above = TRUE)))
       rel_cols <- c(rel_cols, list(

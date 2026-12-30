@@ -2,20 +2,7 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-.norm_ci <- function(v) {
-  v <- suppressWarnings(as.numeric(v)[1L])
-  if (is.finite(v) && v > 1.0 && v <= 100.0) v / 100.0 else if (is.finite(v) && v > 0 && v < 1) v else 0.95
-}
-
 .bt <- function(x) paste0("`", gsub("`", "", as.character(x), fixed = TRUE), "`")
-
-.make_fn <- function(texts) {
-  if (is.null(texts) || length(texts) == 0L) return(NULL)
-  texts <- as.character(unlist(texts, use.names = FALSE))
-  texts <- texts[nzchar(texts)]
-  if (length(texts) == 0L) return(NULL)
-  lapply(seq_along(texts), function(i) jaspNg::jasp_footnote(paste0("fn", i), texts[i]))
-}
 
 .disp_name <- function(data, col) {
   if (is.null(col) || !nzchar(col)) return("")
@@ -25,24 +12,6 @@
     if (!is.null(dec) && nzchar(dec)) return(dec)
   }
   out
-}
-
-.unwrap_val <- function(x) {
-  if (is.list(x) && !is.null(names(x)) && "value" %in% names(x)) x$value else x
-}
-
-.unwrap_var_vec <- function(x) {
-  v <- .unwrap_val(x)
-  if (is.null(v)) return(character(0))
-  if (is.list(v)) {
-    vals <- unlist(lapply(v, function(el) {
-      u <- .unwrap_val(el)
-      if (is.null(u)) character(0) else as.character(u)
-    }), use.names = FALSE)
-  } else {
-    vals <- as.character(v)
-  }
-  vals[!is.na(vals) & nzchar(vals)]
 }
 
 .make_alias_map <- function(cols, data, prefix = "v") {
@@ -60,8 +29,12 @@
   )
 }
 
-.infer_var_types <- function(vars, df) {
+.infer_var_types <- function(vars, df, qml_types = NULL) {
   vapply(vars, function(v) {
+    if (!is.null(qml_types) && length(qml_types) > 0L) {
+      decl <- tolower(trimws(jaspNg::jasp_safe_lookup(qml_types, v, default = "")))
+      if (decl %in% c("scale", "ordinal", "nominal")) return(decl)
+    }
     if (endsWith(v, "_ordinal") || is.ordered(df[[v]])) return("ordinal")
     if (endsWith(v, "_nominal") || is.factor(df[[v]]) || is.character(df[[v]])) return("nominal")
     "scale"
@@ -96,10 +69,11 @@
 }
 
 .prepare_pca_efa_data <- function(data, vars, data_type = "raw", na_action = "pairwise",
-                                  sample_size = 200L, manual_count = NULL, count_label = "components") {
+                                  sample_size = 200L, manual_count = NULL, count_label = "components",
+                                  qml_types = NULL) {
   sub <- data$select(vars)
   df_raw <- sub$to_data_frame(include_row_id = TRUE)
-  var_types <- .infer_var_types(vars, df_raw)
+  var_types <- .infer_var_types(vars, df_raw, qml_types = qml_types)
   amap <- .make_alias_map(vars, data, prefix = "v")
 
   if (identical(data_type, "varianceCovariance")) {
@@ -419,7 +393,8 @@
 
 .emit_kmo_table <- function(report, kmo_res, amap, id = "assumptions/kmo") {
   vars <- names(kmo_res$MSAi)
-  disp_vars <- vapply(vars, function(v) amap$safe_to_display[[v]] %||% v, character(1L), USE.NAMES = FALSE)
+  disp_vars <- vapply(vars, function(v) jaspNg::jasp_safe_lookup(amap$safe_to_display, v, default = v),
+                      character(1L), USE.NAMES = FALSE)
   rows <- vector("list", length(vars) + 1L)
   rows[[1L]] <- list(variable = "Overall", msa = as.numeric(kmo_res$MSA))
   for (i in seq_along(vars)) {
@@ -461,14 +436,14 @@
       list(test = "Small Sample Skewness", coef = NA_real_, stat = NA_real_, df = df_skew, p = NA_real_),
       list(test = "Kurtosis", coef = NA_real_, stat = NA_real_, df = NULL, p = NA_real_)
     )
-    fns <- .make_fn("Mardia's test could not be computed because the covariance matrix is singular.")
+    fns <- "Mardia's test could not be computed because the covariance matrix is singular."
   } else {
     rows <- list(
       list(test = "Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$skew), df = df_skew, p = as.numeric(mar_res$p.skew)),
       list(test = "Small Sample Skewness", coef = as.numeric(mar_res$b1p), stat = as.numeric(mar_res$small.skew), df = df_skew, p = as.numeric(mar_res$p.small)),
       list(test = "Kurtosis", coef = as.numeric(mar_res$b2p), stat = as.numeric(mar_res$kurtosis), df = NULL, p = as.numeric(mar_res$p.kurt))
     )
-    fns <- .make_fn("The statistic for skewness is assumed to be Chi-squared distributed and the statistic for kurtosis standard normal.")
+    fns <- "The statistic for skewness is assumed to be Chi-squared distributed and the statistic for kurtosis standard normal."
   }
   report$table(
     id = id,

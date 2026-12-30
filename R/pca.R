@@ -105,7 +105,8 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
     na_action    = opts$na_action,
     sample_size  = opts$sample_size,
     manual_count = if (identical(opts$component_count_method, "manual")) opts$manual_number_of_components else NULL,
-    count_label  = "components"
+    count_label  = "components",
+    qml_types    = jaspNg::jasp_qml_type_map(opts, "variables")
   )
 
   use_poly <- identical(opts$data_type, "raw") &&
@@ -167,7 +168,7 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
   pca_res <- fit_out$fit
 
   # 1. Chi-Squared Test (Goodness of Fit)
-  gof_fn <- if (!is.null(pca_res$dof) && pca_res$dof < 0) .make_fn("Degrees of freedom below 0, model is unidentified.") else NULL
+  gof_fn <- if (!is.null(pca_res$dof) && pca_res$dof < 0) "Degrees of freedom below 0, model is unidentified." else NULL
   report$table(
     id = "goodness_of_fit",
     title = "Chi-Squared Test",
@@ -191,7 +192,8 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
   comp_names <- colnames(loads_raw)
   k <- ncol(loads_raw)
   safe_vars <- rownames(loads_raw)
-  disp_vars <- vapply(safe_vars, function(v) prep$amap$safe_to_display[[v]] %||% v, character(1L), USE.NAMES = FALSE)
+  disp_vars <- vapply(safe_vars, function(v) jaspNg::jasp_safe_lookup(prep$amap$safe_to_display, v, default = v),
+                      character(1L), USE.NAMES = FALSE)
 
   loads_disp <- loads_raw
   loads_disp[abs(loads_disp) < opts$loadings_display_limit] <- NA_real_
@@ -231,7 +233,7 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
     title = if (identical(opts$rotation_method, "oblique")) "Component Loadings (Pattern Matrix)" else "Component Loadings",
     columns = l_cols,
     rows = l_rows,
-    footnotes = .make_fn(rot_fn)
+    footnotes = rot_fn
   )
 
   # 3. Structure matrix (oblique only)
@@ -262,7 +264,7 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
       title = "Component Loadings (Structure Matrix)",
       columns = s_cols,
       rows = s_rows,
-      footnotes = .make_fn(s_fns)
+      footnotes = s_fns
     )
   }
 
@@ -306,7 +308,7 @@ principalComponentAnalysis <- jaspNg::jasp_analysis(
     row
   })
   e_fn <- if (identical(opts$rotation_method, "oblique") && k > 1L) {
-    .make_fn("With an oblique rotation, the sums of squared loadings take the component correlations into account (sum of pattern \u00d7 structure loadings).")
+    "With an oblique rotation, the sums of squared loadings take the component correlations into account (sum of pattern \u00d7 structure loadings)."
   } else NULL
   report$table(id = "eigen", title = "Component Characteristics", columns = e_cols, rows = e_rows, footnotes = e_fn)
 

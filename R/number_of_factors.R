@@ -71,7 +71,8 @@ numberOfFactors <- jaspNg::jasp_analysis(
     vars        = opts$variables,
     data_type   = opts$data_type,
     na_action   = opts$na_action,
-    sample_size = opts$sample_size
+    sample_size = opts$sample_size,
+    qml_types   = jaspNg::jasp_qml_type_map(opts, "variables")
   )
 
   use_poly <- identical(opts$data_type, "raw") &&
@@ -123,10 +124,10 @@ numberOfFactors <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("n", "Suggested number", "int")
     ),
     rows = sum_rows,
-    footnotes = .make_fn(c(
+    footnotes = c(
       sprintf("Parallel analysis compares against the %s of the simulated eigenvalues.", thr_text),
       sprintf("Eigenvalue criterion based on %s eigenvalues.", eig_type)
-    ))
+    )
   )
 
   # 2. Parallel analysis table
@@ -152,10 +153,10 @@ numberOfFactors <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("val2", sim_title, "number")
       ),
       rows = pa_rows,
-      footnotes = .make_fn(sprintf(
+      footnotes = sprintf(
         "'*' = %s should be retained, as its eigenvalue exceeds the %s of the simulated eigenvalues; counting stops at the first eigenvalue that does not. Results from %s-based parallel analysis.",
         row_prefix, thr_text, if (pc_based) "PC" else "FA"
-      ))
+      )
     )
   }
 
@@ -178,7 +179,7 @@ numberOfFactors <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("val", "Average squared partial correlation", "number")
       ),
       rows = map_rows,
-      footnotes = .make_fn("'*' = number of components suggested for retention, i.e., with the lowest average squared partial correlation. MAP is always based on principal components.")
+      footnotes = "'*' = number of components suggested for retention, i.e., with the lowest average squared partial correlation. MAP is always based on principal components."
     )
   }
 

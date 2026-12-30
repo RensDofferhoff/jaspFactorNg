@@ -743,3 +743,54 @@ test_that("Layer 5: Wave 2C remediation regressions (CFA FIML mean_eff, metric m
   p1_json <- jsonlite::toJSON(r_lca$node("plots/item_probs_1")$spec, auto_unbox = TRUE)
   expect_true(grepl('"sort":\\["Class 1"\\]', p1_json))
 })
+
+test_that("Consolidation: CFA opt_ci percent normalization, opt_list(item_schema) data.frame & QML type overrides", {
+  df_ma <- utils::read.csv(testthat::test_path("fixtures/mental_ability.csv"), stringsAsFactors = FALSE)
+
+  # 1. CFA factors as jsonlite data.frame + opt_ci("90%") matches list + 0.90
+  fac_df <- data.frame(
+    name       = c("Visual", "Textual"),
+    title      = c("Visual", "Textual"),
+    indicators = I(list(c("x1", "x2", "x3"), c("x4", "x5", "x6"))),
+    stringsAsFactors = FALSE
+  )
+  r_list <- jaspNg::jasp_test_run(
+    jaspFactorNg::confirmatoryFactorAnalysis, df_ma,
+    list(
+      factors = list(
+        list(name = "Visual", title = "Visual", indicators = c("x1", "x2", "x3")),
+        list(name = "Textual", title = "Textual", indicators = c("x4", "x5", "x6"))
+      ),
+      ciLevel = 0.90
+    )
+  )
+  r_df <- jaspNg::jasp_test_run(
+    jaspFactorNg::confirmatoryFactorAnalysis, df_ma,
+    list(factors = fac_df, ciLevel = "90%")
+  )
+  jaspNg::expect_valid_document(r_df$document)
+  expect_equal(r_df$table("estimates/loadings")$rows[[2L]]$ci_lower,
+               r_list$table("estimates/loadings")$rows[[2L]]$ci_lower, tolerance = 1e-12)
+  expect_equal(r_df$table("estimates/loadings")$rows[[2L]]$ci_upper,
+               r_list$table("estimates/loadings")$rows[[2L]]$ci_upper, tolerance = 1e-12)
+
+  # 2. CFA QML indicator type override ("ordinal") captured via opt_list(item_schema) + jasp_qml_type_map
+  df_ord <- data.frame(
+    i1 = as.integer(pmin(4L, pmax(1L, round(df_ma$x1)))),
+    i2 = as.integer(pmin(4L, pmax(1L, round(df_ma$x2)))),
+    i3 = as.integer(pmin(4L, pmax(1L, round(df_ma$x3))))
+  )
+  r_ord <- jaspNg::jasp_test_run(
+    jaspFactorNg::confirmatoryFactorAnalysis, df_ord,
+    list(
+      factors = list(
+        list(
+          name = "F1", title = "OrdinalFactor",
+          indicators = list(value = list("i1", "i2", "i3"), types = list("ordinal", "ordinal", "ordinal"))
+        )
+      )
+    )
+  )
+  jaspNg::expect_valid_document(r_ord$document)
+  expect_true("estimates/thresholds" %in% r_ord$node_ids)
+})

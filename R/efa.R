@@ -115,7 +115,8 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
     na_action    = opts$na_action,
     sample_size  = opts$sample_size,
     manual_count = if (identical(opts$factor_count_method, "manual")) opts$manual_number_of_factors else NULL,
-    count_label  = "factors"
+    count_label  = "factors",
+    qml_types    = jaspNg::jasp_qml_type_map(opts, "variables")
   )
 
   use_poly <- identical(opts$data_type, "raw") &&
@@ -211,7 +212,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
   }
 
   # 2. Chi-Squared Test
-  gof_fn <- if (!is.null(efa_res$dof) && efa_res$dof < 0) .make_fn("Degrees of freedom below 0, model is unidentified.") else NULL
+  gof_fn <- if (!is.null(efa_res$dof) && efa_res$dof < 0) "Degrees of freedom below 0, model is unidentified." else NULL
   report$table(
     id = "goodness_of_fit",
     title = "Chi-Squared Test",
@@ -235,7 +236,8 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
   fac_names <- colnames(loads_raw)
   k <- ncol(loads_raw)
   safe_vars <- rownames(loads_raw)
-  disp_vars <- vapply(safe_vars, function(v) prep$amap$safe_to_display[[v]] %||% v, character(1L), USE.NAMES = FALSE)
+  disp_vars <- vapply(safe_vars, function(v) jaspNg::jasp_safe_lookup(prep$amap$safe_to_display, v, default = v),
+                      character(1L), USE.NAMES = FALSE)
 
   loads_disp <- loads_raw
   loads_disp[abs(loads_disp) < opts$loadings_display_limit] <- NA_real_
@@ -275,7 +277,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
     title = if (identical(opts$rotation_method, "oblique")) "Factor Loadings (Pattern Matrix)" else "Factor Loadings",
     columns = l_cols,
     rows = l_rows,
-    footnotes = .make_fn(rot_fn)
+    footnotes = rot_fn
   )
 
   # 4. Structure Matrix (oblique only)
@@ -301,7 +303,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
       title = "Factor Loadings (Structure Matrix)",
       columns = s_cols,
       rows = s_rows,
-      footnotes = .make_fn(s_fn)
+      footnotes = s_fn
     )
   }
 
@@ -346,7 +348,7 @@ exploratoryFactorAnalysis <- jaspNg::jasp_analysis(
     row
   })
   e_fn <- if (identical(opts$rotation_method, "oblique") && k > 1L) {
-    .make_fn("With an oblique rotation, the sums of squared loadings take the factor correlations into account (sum of pattern \u00d7 structure loadings).")
+    "With an oblique rotation, the sums of squared loadings take the factor correlations into account (sum of pattern \u00d7 structure loadings)."
   } else NULL
   report$table(id = "eigen", title = "Factor Characteristics", columns = e_cols, rows = e_rows, footnotes = e_fn)
 
