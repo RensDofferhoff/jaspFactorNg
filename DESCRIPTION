@@ -20,15 +20,24 @@ Imports:
     psych,
     Rcsdp,
     semTools,
-    stats,
-    utils
+    stats
 Suggests:
     arrow,
     jsonlite,
-    testthat
+    testthat,
+    utils
 Config/testthat/edition: 3
 URL: https://github.com/RensDofferhoff/jaspFactorNg
 Remotes:
     RensDofferhoff/jaspNg,
     RensDofferhoff/jaspGraphsNg,
     RensDofferhoff/jaspStatsNg
+Collate:
+    'common.R'
+    'plots.R'
+    'number_of_factors.R'
+    'pca.R'
+    'efa.R'
+    'cfa.R'
+    'lca.R'
+    'zzz.R'
