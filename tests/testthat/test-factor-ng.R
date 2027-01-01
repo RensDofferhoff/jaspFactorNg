@@ -794,3 +794,81 @@ test_that("Consolidation: CFA opt_ci percent normalization, opt_list(item_schema
   jaspNg::expect_valid_document(r_ord$document)
   expect_true("estimates/thresholds" %in% r_ord$node_ids)
 })
+
+test_that("Regression: polychoric/tetrachoric mixedCor routes by observed cardinality, not nominal-vs-ordinal label", {
+  set.seed(2026)
+  n <- 108L
+  og <- stats::rnorm(n)
+  oa <- 0.5 * og + sqrt(0.75) * stats::rnorm(n)
+  ob <- 0.5 * og + sqrt(0.75) * stats::rnorm(n)
+  to_ord4 <- function(lat, loading) {
+    z <- loading * lat + sqrt(1 - loading^2) * stats::rnorm(n)
+    qs <- stats::quantile(z, c(0.25, 0.5, 0.75))
+    factor(as.character(findInterval(z, qs) + 1L), levels = c("1", "2", "3", "4"))
+  }
+
+  # Unordered 4-level factors (inferred as "nominal" when no QML ordinal type envelope is sent)
+  df_nom4 <- data.frame(
+    ord1 = to_ord4(oa, 0.85), ord2 = to_ord4(oa, 0.82), ord3 = to_ord4(oa, 0.78),
+    ord4 = to_ord4(ob, 0.84), ord5 = to_ord4(ob, 0.80), ord6 = to_ord4(ob, 0.77),
+    stringsAsFactors = FALSE
+  )
+  df_ord4 <- as.data.frame(lapply(df_nom4, ordered), stringsAsFactors = FALSE)
+
+  nof_opts <- list(
+    variables = paste0("ord", 1:6),
+    correlationMatrix = "polychoricTetrachoric",
+    eigenvalueMethod = "principalComponents",
+    eigenvalueThreshold = 1.0,
+    parallelAnalysisThreshold = "percentile95",
+    parallelAnalysisIterations = 20L,
+    setSeed = TRUE, seed = 103L,
+    naAction = "pairwise",
+    parallelAnalysisTable = TRUE,
+    mapTable = TRUE,
+    screePlot = TRUE,
+    screePlotParallelAnalysis = TRUE
+  )
+
+  r_nom <- jaspNg::jasp_test_run(jaspFactorNg::numberOfFactors, df_nom4, nof_opts)
+  r_ord <- jaspNg::jasp_test_run(jaspFactorNg::numberOfFactors, df_ord4, nof_opts)
+  jaspNg::expect_valid_document(r_nom$document)
+  jaspNg::expect_valid_document(r_ord$document)
+
+  # Unordered 4-level factors must match explicit ordered factors identically
+  sum_nom <- r_nom$table("summary")$rows
+  expect_equal(sum_nom[[1L]]$n, 2L)
+  expect_equal(sum_nom[[2L]]$n, 2L)
+  expect_equal(sum_nom[[3L]]$n, 2L)
+
+  pa_nom <- r_nom$table("parallel")$rows
+  pa_ord <- r_ord$table("parallel")$rows
+  for (i in seq_along(pa_nom)) {
+    expect_equal(pa_nom[[i]]$val1, pa_ord[[i]]$val1, tolerance = 1e-12)
+    expect_equal(pa_nom[[i]]$val2, pa_ord[[i]]$val2, tolerance = 1e-12)
+  }
+  map_nom <- r_nom$table("map")$rows
+  map_ord <- r_ord$table("map")$rows
+  for (i in seq_along(map_nom)) {
+    expect_equal(map_nom[[i]]$val, map_ord[[i]]$val, tolerance = 1e-12)
+  }
+
+  # Mixed scale + 4-level nominal + 2-level ordinal (including gapped integer codes) in PCA
+  df_mix <- data.frame(
+    bin_gap = ordered(ifelse(oa > 0, "5", "1"), levels = c("1", "5")),
+    cont1   = oa + 0.3 * stats::rnorm(n),
+    nom4    = df_nom4$ord1,
+    bin2    = factor(ifelse(ob > 0, "Yes", "No"), levels = c("No", "Yes")),
+    stringsAsFactors = FALSE
+  )
+  r_pca_mix <- jaspNg::jasp_test_run(
+    jaspFactorNg::principalComponentAnalysis, df_mix,
+    list(
+      variables = c("bin_gap", "cont1", "nom4", "bin2"),
+      baseDecompositionOn = "polychoricTetrachoricCorrelationMatrix",
+      manualNumberOfComponents = 2L
+    )
+  )
+  jaspNg::expect_valid_document(r_pca_mix$document)
+  expect_equal(length(r_pca_mix$table("loadings")$rows), 4L)
+})

@@ -166,17 +166,41 @@
 
 .step_poly_cor <- jaspNg::jasp_step(cache = "auto") %jasp% function(df_safe, var_types) {
   safe_cols <- names(df_safe)
-  scales   <- safe_cols[var_types == "scale"]
-  ordinals <- safe_cols[var_types == "ordinal"]
-  nominals <- safe_cols[var_types == "nominal"]
+  df_work   <- df_safe
+  scales    <- safe_cols[var_types == "scale"]
+  cat_cols  <- safe_cols[var_types %in% c("ordinal", "nominal")]
+
+  # `psych::mixedCor` separates categorical variables by observed cardinality:
+  #   - `d` (tetrachoric) requires strictly dichotomous (2-level) data
+  #   - `p` (polychoric) handles polytomous (>2-level) data
+  # Routing solely by QML/Arrow "ordinal" vs "nominal" fails whenever a 3+-level
+  # indicator arrives as an unordered factor / "nominal" (or a 2-level indicator
+  # arrives as "ordinal").
+  poly   <- character(0)
+  dichot <- character(0)
+  for (col in cat_cols) {
+    u <- sort(unique(stats::na.omit(df_work[[col]])))
+    k <- length(u)
+    if (k == 2L) {
+      if (any(abs(u - round(u)) > 1e-12) || (max(u) - min(u)) != 1) {
+        df_work[[col]] <- match(df_work[[col]], u)
+      }
+      dichot <- c(dichot, col)
+    } else {
+      if (k <= 8L && (any(abs(u - round(u)) > 1e-12) || (max(u) - min(u) + 1) > 8L)) {
+        df_work[[col]] <- match(df_work[[col]], u)
+      }
+      poly <- c(poly, col)
+    }
+  }
 
   res <- tryCatch(
     jaspNg::jasp_with_sandbox_guards(
       psych::mixedCor(
-        data = df_safe,
+        data = df_work,
         c = if (length(scales) > 0L) scales else NULL,
-        p = if (length(ordinals) > 0L) ordinals else NULL,
-        d = if (length(nominals) > 0L) nominals else NULL
+        p = if (length(poly) > 0L) poly else NULL,
+        d = if (length(dichot) > 0L) dichot else NULL
       ),
       quiet = TRUE, suppress_warnings = TRUE
     ),
@@ -192,6 +216,9 @@
     return(list(ok = FALSE, rest = rest, msg = conditionMessage(res)))
   }
   rho <- res$rho
+  if (!is.null(colnames(rho)) && all(safe_cols %in% colnames(rho))) {
+    rho <- rho[safe_cols, safe_cols, drop = FALSE]
+  }
   rownames(rho) <- colnames(rho) <- safe_cols
   list(ok = TRUE, rho = rho)
 }
