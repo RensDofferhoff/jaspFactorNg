@@ -872,3 +872,72 @@ test_that("Regression: polychoric/tetrachoric mixedCor routes by observed cardin
   jaspNg::expect_valid_document(r_pca_mix$document)
   expect_equal(length(r_pca_mix$table("loadings")$rows), 4L)
 })
+
+test_that("Wave 6 P0: CFA unstandardized path diagram clears variance labels and avoids node label overlap", {
+  df_ma <- utils::read.csv(testthat::test_path("fixtures/mental_ability.csv"), stringsAsFactors = FALSE)
+  r_cfa <- jaspNg::jasp_test_run(
+    jaspFactorNg::confirmatoryFactorAnalysis,
+    df_ma,
+    list(
+      factors = list(
+        list(name = "Factor1", title = "Visual",  indicators = list("x1", "x2", "x3")),
+        list(name = "Factor2", title = "Textual", indicators = list("x4", "x5", "x6")),
+        list(name = "Factor3", title = "Speed",   indicators = list("x7", "x8", "x9"))
+      ),
+      pathPlot = TRUE,
+      pathPlotParameter = TRUE,
+      pathPlotVariance = TRUE,
+      pathPlotRotated = FALSE,
+      pathPlotStandardized = FALSE
+    )
+  )
+  jaspNg::expect_valid_document(r_cfa$document)
+  jaspNg::expect_no_leaked_tokens(r_cfa$document)
+
+  fcov_rows <- r_cfa$table("estimates/factor_covariances")$rows
+  expected_covs <- stats::setNames(
+    vapply(fcov_rows, function(r) as.numeric(r$est), numeric(1L)),
+    vapply(fcov_rows, function(r) paste(r$lhs, "\u2194", r$rhs), character(1L))
+  )
+
+  spec <- r_cfa$plot("plots/path")$spec
+  arc_vals <- numeric(0)
+  arc_apex_ys <- numeric(0)
+  lvar_tys <- numeric(0)
+  has_sem_circle <- FALSE
+  has_sem_rect <- FALSE
+  has_offset_arc_txt <- FALSE
+
+  for (ly in spec$layer) {
+    mt <- if (is.list(ly$mark)) ly$mark$type else ly$mark
+    vals <- ly$data$values
+    if (identical(mt, "line") && is.data.frame(vals) && "pair" %in% names(vals)) {
+      sub <- vals[vals$step == 1L, , drop = FALSE]
+      for (i in seq_len(nrow(sub))) {
+        arc_vals[as.character(sub$pair[i])] <- as.numeric(sub$cor[i])
+      }
+    }
+    if (identical(mt, "text") && is.list(ly$mark) && identical(as.numeric(ly$mark$dy), -4)) {
+      has_offset_arc_txt <- identical(ly$mark$baseline, "bottom")
+      arc_apex_ys <- as.numeric(vals$y)
+    }
+    if (identical(mt, "text") && is.list(ly$mark) && identical(ly$mark$baseline, "bottom") && is.null(ly$mark$dy)) {
+      lvar_tys <- as.numeric(vals$ty)
+    }
+    if (identical(mt, "point") && is.list(ly$mark) && identical(ly$mark$shape, "circle") && identical(as.numeric(ly$mark$size), 1800)) {
+      has_sem_circle <- TRUE
+    }
+    if (identical(mt, "rect")) {
+      has_sem_rect <- TRUE
+    }
+  }
+
+  expect_true(has_sem_circle)
+  expect_true(has_sem_rect)
+  expect_true(has_offset_arc_txt)
+  expect_equal(length(arc_vals), 3L)
+  for (nm in names(expected_covs)) {
+    expect_equal(unname(arc_vals[[nm]]), unname(expected_covs[[nm]]), tolerance = 1e-6)
+  }
+  expect_gt(max(arc_apex_ys) - max(lvar_tys), 1.0)
+})

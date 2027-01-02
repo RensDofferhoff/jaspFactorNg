@@ -1026,7 +1026,8 @@ confirmatoryFactorAnalysis <- jaspNg::jasp_analysis(
         cutoff = 1e-6, show_params = isTRUE(opts$path_plot_parameter),
         show_variances = isTRUE(opts$path_plot_variance), show_means = isTRUE(opts$path_plot_mean),
         rotated = isTRUE(opts$path_plot_rotated), font_size = round(10 * opts$path_plot_font_size),
-        reorder_indicators = FALSE, width = p_w, height = p_h
+        reorder_indicators = FALSE, cor_is_cov = !isTRUE(opts$path_plot_standardized),
+        width = p_w, height = p_h
       )
       if (!is.null(spec)) report$plot(pid, ptitle, spec, width = p_w, height = p_h)
     }
