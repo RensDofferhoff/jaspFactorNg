@@ -549,6 +549,98 @@
   )
 }
 
+.lca_merge_category_order <- function(seqs) {
+  nodes <- character(0)
+  adj <- list()
+  undir <- list()
+
+  for (seq in seqs) {
+    u_seq <- unique(as.character(seq))
+    u_seq <- u_seq[!is.na(u_seq) & nzchar(u_seq)]
+    for (item in u_seq) {
+      if (!(item %in% nodes)) {
+        nodes <- c(nodes, item)
+        adj[[item]] <- character(0)
+        undir[[item]] <- character(0)
+      }
+    }
+    if (length(u_seq) >= 2L) {
+      for (k in seq_len(length(u_seq) - 1L)) {
+        a <- u_seq[k]; b <- u_seq[k + 1L]
+        if (!identical(a, b)) {
+          if (!(b %in% adj[[a]])) adj[[a]] <- c(adj[[a]], b)
+          if (!(b %in% undir[[a]])) undir[[a]] <- c(undir[[a]], b)
+          if (!(a %in% undir[[b]])) undir[[b]] <- c(undir[[b]], a)
+        }
+      }
+    }
+  }
+  if (length(nodes) == 0L) return(character(0))
+  first_pos <- stats::setNames(seq_along(nodes), nodes)
+
+  visited <- character(0)
+  result <- character(0)
+  for (start in nodes) {
+    if (start %in% visited) next
+    comp <- character(0)
+    queue <- start
+    visited <- c(visited, start)
+    while (length(queue) > 0L) {
+      cur <- queue[1L]
+      queue <- queue[-1L]
+      comp <- c(comp, cur)
+      nbs <- undir[[cur]]
+      if (length(nbs) > 0L) {
+        nbs <- nbs[order(first_pos[nbs])]
+        for (nb in nbs) {
+          if (!(nb %in% visited)) {
+            visited <- c(visited, nb)
+            queue <- c(queue, nb)
+          }
+        }
+      }
+    }
+
+    in_deg <- stats::setNames(integer(length(comp)), comp)
+    for (u in comp) {
+      for (v in adj[[u]]) {
+        if (v %in% comp) in_deg[[v]] <- in_deg[[v]] + 1L
+      }
+    }
+
+    ready <- comp[in_deg[comp] == 0L]
+    ready <- ready[order(first_pos[ready])]
+    emitted <- character(0)
+    while (length(ready) > 0L) {
+      u <- ready[1L]
+      ready <- ready[-1L]
+      emitted <- c(emitted, u)
+      nbs_out <- adj[[u]]
+      if (length(nbs_out) > 0L) {
+        nbs_out <- nbs_out[order(first_pos[nbs_out])]
+        for (v in nbs_out) {
+          if (v %in% comp) {
+            in_deg[[v]] <- in_deg[[v]] - 1L
+            if (in_deg[[v]] == 0L) {
+              ready <- c(ready, v)
+              ready <- ready[order(first_pos[ready])]
+            }
+          }
+        }
+      }
+    }
+
+    if (length(emitted) < length(comp)) {
+      rem <- comp[order(first_pos[comp])]
+      rem <- rem[!(rem %in% emitted)]
+      emitted <- c(emitted, rem)
+    }
+    result <- c(result, emitted)
+  }
+
+  result
+}
+
 .plot_lca_item_probs <- function(prob_df, indicator_labels, class_levels,
                                  rotate_labels = FALSE, show_legend = FALSE,
                                  width = 520L, panel_height = 170L) {
@@ -565,6 +657,8 @@
   group_w <- 0.78
   cats_by_ind <- lapply(ind_lbls, function(lbl) unique(df$category[df$indicator == lbl]))
   names(cats_by_ind) <- ind_lbls
+  keys_by_ind <- lapply(ind_lbls, function(lbl) unique(df$category_key[df$indicator == lbl]))
+  names(keys_by_ind) <- ind_lbls
   ind_idx <- match(df$indicator, ind_lbls) - 1L
   ind_idx[is.na(ind_idx)] <- 0L
   bar_lo <- numeric(nrow(df))
@@ -585,7 +679,8 @@
   df$y0     <- 0.0
 
   color_field <- if (isTRUE(show_legend)) "category_key" else "category"
-  color_dom <- unique(df[[color_field]])
+  color_seqs <- if (isTRUE(show_legend)) keys_by_ind else cats_by_ind
+  color_dom <- .lca_merge_category_order(color_seqs)
   leg <- jaspGraphsNg::vl_legend(title = "Response Category")
   ax_x <- jaspGraphsNg::vl_axis(
     title      = NULL,
@@ -617,6 +712,6 @@
   jaspGraphsNg::vl_facet(
     base,
     row = jaspGraphsNg::vl_n("class", title = NULL, sort = as.list(class_levels)),
-    spacing = 12L
+    spacing = 22L
   )
 }

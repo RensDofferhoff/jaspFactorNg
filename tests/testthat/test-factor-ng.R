@@ -1010,6 +1010,11 @@ test_that("Wave 7 P1: EFA path loading/arc label offsets and LCA centered bars w
   expect_identical(enc$y2$field, "y0")
   expect_false(is.null(enc$color$legend))
   expect_true(isTRUE(sp_lca$spec$mark$clip))
+  expect_gte(as.numeric(sp_lca$spacing), 18)
+  expect_identical(
+    unlist(enc$color$sort),
+    c("No", "Yes", "Low", "Mild", "Moderate", "Severe")
+  )
 
   vals <- sp_lca$data$values
   for (i in seq_len(4L)) {
