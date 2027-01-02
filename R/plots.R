@@ -65,7 +65,7 @@
       if (!is.finite(cv) || abs(cv) < 1e-6) next
       span <- b - a
       if (isTRUE(rotated)) {
-        bulge <- 1.60 + 2.40 * (span - 1)
+        bulge <- 1.50 + 2.75 * (span - 1)
         p0x <- fac_x[a] - 0.50; p0y <- fac_y[a] - 0.16
         p2x <- fac_x[b] - 0.50; p2y <- fac_y[b] + 0.16
         cx  <- min(p0x, p2x) - bulge; cy <- 0.5 * (p0y + p2y)
@@ -259,10 +259,36 @@
   y_lo <- -0.4; y_hi <- 10.4
   if (!is.null(arcs$lbl_df) && nrow(arcs$lbl_df) > 0L) {
     if (isTRUE(rotated)) {
-      x_lo <- min(x_lo, min(arcs$lbl_df$x) - 1.15)
+      x_lo <- min(x_lo, min(arcs$lbl_df$x) - 1.30)
     } else {
       y_hi <- max(y_hi, max(arcs$lbl_df$y) + 0.95)
     }
+  }
+
+  # Offset loading labels perpendicularly in pixel space so numbers never sit on path strokes
+  if (!is.null(edge_df) && nrow(edge_df) > 0L) {
+    px_per_x <- max(as.numeric(width) / max(x_hi - x_lo, 1e-6), 1.0)
+    px_per_y <- max(as.numeric(height) / max(y_hi - y_lo, 1e-6), 1.0)
+    dx_px <- (edge_df$x2 - edge_df$x) * px_per_x
+    dy_px <- (edge_df$y2 - edge_df$y) * px_per_y
+    len_px <- sqrt(dx_px^2 + dy_px^2)
+    lx <- edge_df$xm
+    ly <- edge_df$ym
+    ok_l <- len_px > 1e-6
+    if (any(ok_l)) {
+      ux_p <- dx_px[ok_l] / len_px[ok_l]
+      uy_p <- dy_px[ok_l] / len_px[ok_l]
+      nx_p <- -uy_p
+      ny_p <- ux_p
+      flip <- if (isTRUE(rotated)) ny_p < 0 else nx_p < 0
+      nx_p[flip] <- -nx_p[flip]
+      ny_p[flip] <- -ny_p[flip]
+      off_p <- 9.0 + 5.0 * abs(uy_p)
+      lx[ok_l] <- lx[ok_l] + (nx_p * off_p) / px_per_x
+      ly[ok_l] <- ly[ok_l] + (ny_p * off_p) / px_per_y
+    }
+    edge_df$lx <- lx
+    edge_df$ly <- ly
   }
 
   sc_x <- jaspGraphsNg::vl_scale(domain = c(x_lo, x_hi), nice = FALSE, zero = FALSE)
@@ -304,8 +330,14 @@
       )
     if (isTRUE(show_params)) {
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(edge_df) |>
-        jaspGraphsNg::vl_mark_text(fontSize = max(8, as.numeric(font_size) - 1), fontWeight = "bold", clip = TRUE) |>
-        jaspGraphsNg::vl_encode(x = x_ch("xm"), y = y_ch("ym"), text = jaspGraphsNg::vl_text("lbl"))
+        jaspGraphsNg::vl_mark_text(
+          fontSize = max(8, as.numeric(font_size) - 1),
+          fontWeight = "bold",
+          align = "center",
+          baseline = "middle",
+          clip = TRUE
+        ) |>
+        jaspGraphsNg::vl_encode(x = x_ch("lx"), y = y_ch("ly"), text = jaspGraphsNg::vl_text("lbl"))
     }
   }
 
@@ -521,17 +553,58 @@
                                  rotate_labels = FALSE, show_legend = FALSE,
                                  width = 520L, panel_height = 170L) {
   if (nrow(prob_df) == 0L) return(NULL)
-  cat_keys <- unique(prob_df$category_key)
-  leg <- if (isTRUE(show_legend)) jaspGraphsNg::vl_legend(title = "Response Category") else NULL
-  ax_x <- jaspGraphsNg::vl_axis(title = NULL, labelAngle = if (isTRUE(rotate_labels)) -45 else 0)
+  ind_lbls <- vapply(as.character(indicator_labels), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
+  n_ind <- length(ind_lbls)
+  df <- prob_df
+  df$indicator    <- vapply(as.character(df$indicator), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
+  df$class        <- vapply(as.character(df$class), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
+  df$category     <- vapply(as.character(df$category), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
+  df$category_key <- vapply(as.character(df$category_key), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
 
-  base <- jaspGraphsNg::vl_chart(prob_df) |>
+  # Compute exact per-indicator bar bounds centered over ticks 0..(n_ind-1)
+  group_w <- 0.78
+  cats_by_ind <- lapply(ind_lbls, function(lbl) unique(df$category[df$indicator == lbl]))
+  names(cats_by_ind) <- ind_lbls
+  ind_idx <- match(df$indicator, ind_lbls) - 1L
+  ind_idx[is.na(ind_idx)] <- 0L
+  bar_lo <- numeric(nrow(df))
+  bar_hi <- numeric(nrow(df))
+  for (r in seq_len(nrow(df))) {
+    cats <- cats_by_ind[[df$indicator[r]]]
+    if (is.null(cats) || length(cats) == 0L) cats <- df$category[r]
+    n_c <- max(length(cats), 1L)
+    pos <- match(df$category[r], cats) - 1L
+    if (is.na(pos)) pos <- 0L
+    slot_w <- group_w / n_c
+    gap <- min(0.03, 0.10 * slot_w)
+    bar_lo[r] <- (ind_idx[r] - 0.5 * group_w) + pos * slot_w + 0.5 * gap
+    bar_hi[r] <- (ind_idx[r] - 0.5 * group_w) + (pos + 1L) * slot_w - 0.5 * gap
+  }
+  df$bar_lo <- bar_lo
+  df$bar_hi <- bar_hi
+  df$y0     <- 0.0
+
+  color_field <- if (isTRUE(show_legend)) "category_key" else "category"
+  color_dom <- unique(df[[color_field]])
+  leg <- jaspGraphsNg::vl_legend(title = "Response Category")
+  ax_x <- jaspGraphsNg::vl_axis(
+    title      = NULL,
+    values     = as.list(seq.int(0L, length.out = n_ind)),
+    labelExpr  = jaspGraphsNg::jg_build_label_expr(ind_lbls),
+    labelAngle = if (isTRUE(rotate_labels)) -45 else 0,
+    labelAlign = if (isTRUE(rotate_labels)) "right" else "center",
+    grid       = FALSE
+  )
+  sc_x <- jaspGraphsNg::vl_scale(domain = c(-0.55, max(n_ind - 1L, 0L) + 0.55), nice = FALSE, zero = FALSE)
+
+  base <- jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_bar(opacity = 0.88, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_n("indicator", title = NULL, sort = as.list(indicator_labels), axis = ax_x),
-      xOffset = jaspGraphsNg::vl_n("category_key", sort = as.list(cat_keys)),
+      x       = jaspGraphsNg::vl_q("bar_lo", title = NULL, scale = sc_x, axis = ax_x),
+      x2      = jaspGraphsNg::vl_field("bar_hi"),
       y       = jaspGraphsNg::vl_q("probability", title = "Probability", scale = jaspGraphsNg::vl_scale(domain = c(0, 1))),
-      color   = jaspGraphsNg::vl_n("category_key", title = "Response Category", sort = as.list(cat_keys), legend = leg),
+      y2      = jaspGraphsNg::vl_field("y0"),
+      color   = jaspGraphsNg::vl_n(color_field, title = "Response Category", sort = as.list(color_dom), legend = leg),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("class:N", title = "Class"),
         jaspGraphsNg::vl_tooltip("indicator:N", title = "Indicator"),

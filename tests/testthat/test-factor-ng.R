@@ -941,3 +941,82 @@ test_that("Wave 6 P0: CFA unstandardized path diagram clears variance labels and
   }
   expect_gt(max(arc_apex_ys) - max(lvar_tys), 1.0)
 })
+
+test_that("Wave 7 P1: EFA path loading/arc label offsets and LCA centered bars with Response Category legend", {
+  df_ma <- utils::read.csv(testthat::test_path("fixtures/mental_ability.csv"), stringsAsFactors = FALSE)
+  r_efa <- jaspNg::jasp_test_run(
+    jaspFactorNg::exploratoryFactorAnalysis,
+    df_ma,
+    list(
+      variables = paste0("x", 1:9),
+      manualNumberOfFactors = 3L,
+      factoringMethod = "minimumResidual",
+      rotationMethod = "oblique",
+      rotationMethodOblique = "promax",
+      loadingsDisplayLimit = 0.3,
+      pathDiagram = TRUE
+    )
+  )
+  jaspNg::expect_valid_document(r_efa$document)
+  jaspNg::expect_no_leaked_tokens(r_efa$document, check_ids = TRUE)
+  sp_efa <- r_efa$plot("plots/path")$spec
+
+  load_txt <- Filter(function(ly) {
+    is.list(ly$mark) && identical(ly$mark$type, "text") && identical(ly$encoding$x$field, "lx")
+  }, sp_efa$layer)
+  expect_equal(length(load_txt), 1L)
+  e_vals <- load_txt[[1L]]$data$values
+  expect_true(all(as.numeric(e_vals$ly) > as.numeric(e_vals$ym) + 0.05))
+
+  arc_txt <- Filter(function(ly) {
+    is.list(ly$mark) && identical(ly$mark$type, "text") && identical(as.numeric(ly$mark$dx), -5)
+  }, sp_efa$layer)
+  expect_equal(length(arc_txt), 1L)
+  x_dom <- as.numeric(arc_txt[[1L]]$encoding$x$scale$domain)
+  expect_gte(min(as.numeric(arc_txt[[1L]]$data$values$x)) - x_dom[1L], 1.2)
+
+  set.seed(501)
+  n <- 120L
+  cls <- sample(0:1, n, replace = TRUE)
+  df_lca <- data.frame(
+    item1 = factor(ifelse((cls == 1L) == (stats::runif(n) < 0.8), "Yes", "No"), levels = c("No", "Yes")),
+    item2 = factor(ifelse((cls == 0L) == (stats::runif(n) < 0.8), "Yes", "No"), levels = c("No", "Yes")),
+    item3 = factor(ifelse(cls == 0L, sample(c("Low", "Moderate", "Severe"), n, TRUE, c(0.7, 0.2, 0.1)),
+                          sample(c("Low", "Moderate", "Severe"), n, TRUE, c(0.1, 0.2, 0.7))),
+                   levels = c("Low", "Moderate", "Severe")),
+    item4 = factor(ifelse(cls == 0L, sample(c("Mild", "Moderate", "Severe"), n, TRUE, c(0.1, 0.2, 0.7)),
+                          sample(c("Mild", "Moderate", "Severe"), n, TRUE, c(0.7, 0.2, 0.1))),
+                   levels = c("Mild", "Moderate", "Severe"))
+  )
+  r_lca <- jaspNg::jasp_test_run(
+    jaspFactorNg::latentClassAnalysis,
+    df_lca,
+    list(
+      indicators = c("item1", "item2", "item3", "item4"),
+      numberOfClasses = 2L,
+      numberOfRandomStarts = 2L,
+      setSeed = TRUE, seed = 501L,
+      itemResponseProbabilitiesPlot = TRUE,
+      itemResponseProbabilitiesPlotLegend = FALSE
+    )
+  )
+  jaspNg::expect_valid_document(r_lca$document)
+  jaspNg::expect_no_leaked_tokens(r_lca$document, check_ids = TRUE)
+  sp_lca <- r_lca$plot("plots/item_probs_2")$spec
+  enc <- sp_lca$spec$encoding
+  expect_null(enc$xOffset)
+  expect_identical(enc$x$field, "bar_lo")
+  expect_identical(enc$x2$field, "bar_hi")
+  expect_identical(enc$y2$field, "y0")
+  expect_false(is.null(enc$color$legend))
+  expect_true(isTRUE(sp_lca$spec$mark$clip))
+
+  vals <- sp_lca$data$values
+  for (i in seq_len(4L)) {
+    ind <- paste0("item", i)
+    sub <- vals[vals$indicator == ind & vals$class == "Class 1", , drop = FALSE]
+    expect_gt(nrow(sub), 0L)
+    center <- 0.5 * (min(as.numeric(sub$bar_lo)) + max(as.numeric(sub$bar_hi)))
+    expect_equal(center, i - 1.0, tolerance = 1e-9)
+  }
+})
